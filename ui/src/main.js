@@ -1,0 +1,502 @@
+import './styles.css';
+import { makeVehicles } from './engine/vehicles.js';
+import { Simulation, runHeadless } from './engine/sim.js';
+import { MODES, DIRS, PHASE } from './engine/constants.js';
+import { Renderer, DIR_COLORS } from './render/renderer.js';
+import { EventLog } from './ui/log.js';
+import { CountUp } from './ui/countup.js';
+import { Compare, MODE_NAMES } from './ui/compare.js';
+import { TERMS, TEACHER } from './ui/content.js';
+
+const $ = (id) => document.getElementById(id);
+const SPEEDS = [0.5, 1, 2, 3, 4];
+const BASE_RATE = 2;      // simulated seconds per real second at 1x
+const PRE_ROLL = 4.0;     // > SPAWN_LEAD so first cars reach the stop line by t = 0     // cars drive in before t = 0
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+const state = {
+  mode: 'signal', view: 'single', seed: 7, speedIdx: 1, playing: true, teacher: false,
+  t: -PRE_ROLL, stepping: null, highlight: null, ended: false,
+};
+let vehicles = makeVehicles(state.seed);
+let results = {};
+let runs = [];
+
+// ------------------------------------------------------------------ setup helpers
+function computeResults() {
+  results = Object.fromEntries(MODES.map((m) => [m, runHeadless(m, vehicles).summary]));
+  compare.setResults(results, state.seed);
+  if (isVisible($('compare'))) compare.play();
+}
+
+function makeRun(mode, canvas, compact) {
+  const renderer = new Renderer(canvas, { compact, reducedMotion: reducedMotion.matches });
+  const run = { mode, canvas, renderer, sim: new Simulation(mode, vehicles), flags: {}, el: canvas.closest('.mini') };
+  renderer.highlight = state.highlight;
+  renderer.onCollision = (ev) => onCollision(run, ev);
+  return run;
+}
+
+function buildRuns() {
+  if (state.view === 'single') {
+    runs = [makeRun(state.mode, $('main-canvas'), false)];
+  } else {
+    const wrap = $('grid-wrap');
+    wrap.innerHTML = '';
+    runs = MODES.map((m) => {
+      const el = document.createElement('div');
+      el.className = 'mini'; el.tabIndex = 0; el.dataset.mode = m;
+      el.setAttribute('role', 'button');
+      el.setAttribute('aria-label', `${MODE_NAMES[m]} mode, click to focus`);
+      el.innerHTML = `<div class="mini-canvas"><canvas></canvas></div>
+        <div class="mini-head"><span class="chip mode-chip" data-mode="${m}">${MODE_NAMES[m]}</span><span class="mini-status">running</span></div>
+        <div class="mini-stats"><span>crossed <b data-s="crossed">0</b></span><span class="${m === 'unsafe' ? 'bad' : ''}">collisions <b data-s="coll">0</b></span><span>avg <b data-s="avg">0.0</b>s</span></div>`;
+      el.addEventListener('click', () => setMode(m, { restart: false }));
+      el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setMode(m, { restart: false }); } });
+      wrap.appendChild(el);
+      return makeRun(m, el.querySelector('canvas'), true);
+    });
+  }
+}
+
+function focused() { return runs.find((r) => r.mode === state.mode) || runs[0]; }
+
+function restart() {
+  state.t = -PRE_ROLL; state.stepping = null; state.ended = false;
+  hideTeacher();
+  buildRuns();
+  log.reset();
+  lastCollisionShown = 0;
+  $('banner').classList.remove('show'); $('banner').hidden = true;
+  $('done-toast').hidden = true;
+  $('coll-num').textContent = '0';
+  for (const c of Object.values(counters)) c.set(0, true);
+  setPlaying(true);
+  updateChrome();
+  updatePanels(true);
+}
+
+// ------------------------------------------------------------------ chrome
+function updateChrome() {
+  document.querySelectorAll('.mode').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.mode === state.mode)));
+  positionGlider();
+  $('hud-mode').textContent = MODE_NAMES[state.mode]; $('hud-mode').dataset.mode = state.mode;
+  $('metrics-mode').textContent = MODE_NAMES[state.mode];
+  document.querySelectorAll('.vt').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === state.view)));
+  $('single-wrap').hidden = state.view !== 'single';
+  $('grid-wrap').hidden = state.view !== 'grid';
+  $('coll-counter').hidden = !(state.view === 'single' && state.mode === 'unsafe');
+  for (const r of runs) if (r.el) r.el.classList.toggle('focused', r.mode === state.mode);
+}
+
+function positionGlider() {
+  const sel = document.querySelector('.mode[aria-selected="true"]');
+  const g = document.querySelector('.mode-glider');
+  if (!sel || !g) return;
+  g.style.width = `${sel.offsetWidth}px`;
+  g.style.transform = `translateX(${sel.offsetLeft - 5}px)`;
+}
+
+function setMode(m, { restart: doRestart = true } = {}) {
+  const changed = m !== state.mode;
+  state.mode = m;
+  if (state.view === 'single' && (changed || doRestart)) { restart(); return; }
+  log.reset();
+  updateChrome();
+  updatePanels(true);
+}
+
+function setView(v) {
+  if (v === state.view) return;
+  state.view = v;
+  restart();
+}
+
+function setPlaying(p) {
+  state.playing = p;
+  const b = $('btn-play');
+  b.classList.toggle('paused', !p);
+  b.setAttribute('aria-label', p ? 'Pause' : 'Play');
+}
+
+function setSpeed(i) {
+  state.speedIdx = i;
+  const el = $('speed');
+  el.value = String(i);
+  const label = `${SPEEDS[i]}x`;
+  $('speed-out').textContent = label;
+  el.setAttribute('aria-valuetext', label);
+  el.style.setProperty('--fill', `${(i / (SPEEDS.length - 1)) * 100}%`);
+}
+
+// ------------------------------------------------------------------ panels
+const counters = {};
+document.querySelectorAll('[data-metric]').forEach((el) => {
+  const k = el.dataset.metric;
+  counters[k] = new CountUp(el, k === 'avg' || k === 'max' || k === 'vpm' ? 1 : 0);
+});
+const dirRows = $('dir-rows');
+const dirEls = {};
+for (const d of DIRS) {
+  const row = document.createElement('div');
+  row.className = 'dw-row';
+  row.innerHTML = `<span class="d" style="color:${DIR_COLORS[d]}">${d}</span><span class="dw-track"><span class="dw-fill" style="background:${DIR_COLORS[d]}"></span></span><span class="v">0.0s</span>`;
+  dirRows.appendChild(row);
+  dirEls[d] = { fill: row.querySelector('.dw-fill'), v: row.querySelector('.v') };
+}
+
+function liveStats(sim, t) {
+  const crossed = sim.results.filter((r) => r.status === 'crossed');
+  const waits = crossed.map((r) => r.wait);
+  const per = Object.fromEntries(DIRS.map((d) => {
+    const w = crossed.filter((r) => r.dir === d).map((r) => r.wait);
+    return [d, w.length ? w.reduce((a, b) => a + b, 0) / w.length : 0];
+  }));
+  const span = sim.endTime ?? Math.max(0, t);
+  return {
+    crossed: crossed.length, collisions: sim.collisions,
+    avg: waits.length ? waits.reduce((a, b) => a + b, 0) / waits.length : 0,
+    max: waits.length ? Math.max(...waits) : 0,
+    vpm: span > 0.5 ? (60 * crossed.length) / span : 0, per,
+  };
+}
+
+let lastPanel = 0;
+function updatePanels(force = false) {
+  const now = performance.now();
+  if (!force && now - lastPanel < 90) return;
+  lastPanel = now;
+  const run = focused();
+  const sim = run.sim;
+  const st = liveStats(sim, state.t);
+  counters.crossed.set(st.crossed); counters.collisions.set(st.collisions);
+  counters.avg.set(st.avg); counters.max.set(st.max); counters.vpm.set(st.vpm);
+  document.querySelector('.danger-kpi').classList.toggle('hot', st.collisions > 0);
+  const maxDir = Math.max(30, ...Object.values(st.per));
+  for (const d of DIRS) {
+    dirEls[d].fill.style.width = `${(st.per[d] / maxDir) * 100}%`;
+    dirEls[d].v.textContent = `${st.per[d].toFixed(1)}s`;
+  }
+  log.sync(sim.log);
+  updateSemTable(sim);
+  updateHud(sim);
+  // progress
+  const end = results[state.mode]?.time || 60;
+  $('progress-bar').style.width = `${Math.max(0, Math.min(100, (state.t / end) * 100))}%`;
+  // minis
+  for (const r of runs) {
+    if (!r.el) continue;
+    const s = liveStats(r.sim, state.t);
+    r.el.querySelector('[data-s="crossed"]').textContent = `${s.crossed}/${r.sim.vehicles.length}`;
+    r.el.querySelector('[data-s="coll"]').textContent = String(s.collisions);
+    r.el.querySelector('[data-s="avg"]').textContent = s.avg.toFixed(1);
+    const status = r.el.querySelector('.mini-status');
+    let txt = 'running', cls = '';
+    if (r.sim.deadlockChain) { txt = 'deadlock'; cls = 'bad'; }
+    else if (r.sim.collisions > 0) { txt = `${r.sim.collisions} collisions`; cls = 'bad'; }
+    if (r.sim.done && !r.sim.deadlockChain) { txt = r.sim.collisions ? `done · ${r.sim.collisions} hits` : 'all crossed'; cls = r.sim.collisions ? 'bad' : 'ok'; }
+    status.textContent = txt; status.className = `mini-status ${cls}`;
+    r.el.classList.toggle('alarm', !!r.sim.deadlockChain);
+  }
+}
+
+function updateSemTable(sim) {
+  const rows = [];
+  for (let q = 0; q < 4; q++) {
+    let val, cls, holder, waiting;
+    if (sim.mode === 'unsafe') {
+      val = '–'; cls = sim.occupancy[q] > 1 ? 'vx' : 'vn';
+      holder = sim.occupants[q].join(', ') || '–'; waiting = sim.occupancy[q] > 1 ? 'overlap!' : 'no semaphore';
+    } else {
+      const dl = sim.deadlockDetail?.find((d) => d.holds === q);
+      const sem = sim.quadSem[q];
+      val = dl ? '0' : String(sem.value);
+      cls = dl ? 'vx' : sem.value ? 'v1' : 'v0';
+      holder = dl ? dl.vid : sim.holder.get(q) || '–';
+      waiting = dl ? `${sim.deadlockDetail.find((d) => d.wants === q)?.vid ?? ''} (stuck)` : sem.waiters.map((w) => w.vid).join(' ') || '–';
+    }
+    rows.push(`<tr><td>Q${q}</td><td><span class="semval ${cls}">${val}</span></td><td>${holder}</td><td>${waiting}</td></tr>`);
+  }
+  if (sim.mode === 'signal') {
+    DIRS.forEach((d, i) => {
+      const sem = sim.laneSem[d];
+      const crossing = [...sim.vs.values()].find((s) => s.v.dir === d && s.state === 'crossing');
+      const queue = [...sim.vs.values()].filter((s) => s.v.dir === d && s.state === 'waiting').map((s) => s.v.id);
+      rows.push(`<tr class="${i === 0 ? 'sep' : ''}"><td>lane ${d}</td><td><span class="semval ${sem.value ? 'v1' : 'v0'}">${sem.value}</span></td><td>${crossing ? crossing.v.id : '–'}</td><td>${queue.slice(0, 4).join(' ') || '–'}${queue.length > 4 ? ' …' : ''}</td></tr>`);
+    });
+  }
+  $('sem-body').innerHTML = rows.join('');
+}
+
+function updateHud(sim) {
+  $('hud-clock').textContent = `t = ${Math.max(0, state.t).toFixed(1)} s`;
+  const el = $('hud-phase');
+  let html;
+  if (sim.mode === 'signal' && sim.done) {
+    html = '<span class="phase-pill off"><i></i>Controller stopped · all vehicles done</span>';
+  } else if (sim.mode === 'signal' && sim.phaseInfo.phase) {
+    const pi = sim.phaseInfo;
+    const rem = Math.max(0, pi.end - Math.max(0, state.t));
+    const cls = pi.state === 'GREEN' ? 'green' : pi.state === 'YELLOW' ? 'yellow' : 'red';
+    const label = pi.state === 'ALLRED' ? 'ALL RED clearance' : `${pi.phase} ${pi.state}`;
+    html = `<span class="phase-pill ${cls}"><i></i>${label} · ${Math.ceil(rem)}s</span>`;
+  } else if (sim.mode === 'signal') {
+    html = '<span class="phase-pill off"><i></i>Controller starting</span>';
+  } else if (sim.deadlockChain) {
+    html = '<span class="phase-pill red"><i></i>Watchdog: cycle found</span>';
+  } else {
+    html = `<span class="phase-pill off"><i></i>${sim.mode === 'unsafe' ? 'No semaphores, no lights' : 'No traffic lights'}</span>`;
+  }
+  if (el.innerHTML !== html) el.innerHTML = html;
+}
+
+// ------------------------------------------------------------------ drama
+let lastFlash = 0, lastCollisionShown = 0;
+function onCollision(run, ev) {
+  if (run.mode !== state.mode && state.view === 'single') return;
+  const now = performance.now();
+  if (run.mode === state.mode && now - lastFlash > 220 && !reducedMotion.matches) {
+    lastFlash = now;
+    const f = $('flash');
+    f.classList.remove('on'); void f.offsetWidth; f.classList.add('on');
+  }
+  if (run.mode === state.mode && state.view === 'single') {
+    const cc = $('coll-counter');
+    $('coll-num').textContent = String(run.sim.collisions);
+    cc.classList.remove('bump'); void cc.offsetWidth; cc.classList.add('bump');
+  }
+  void ev; void lastCollisionShown;
+}
+
+function checkBanner() {
+  const sim = focused().sim;
+  const b = $('banner');
+  if (sim.deadlockChain && state.view === 'single') {
+    if (b.hidden) {
+      $('banner-cycle').textContent = sim.deadlockChain.join('  →  ');
+      $('banner-detail').textContent = sim.deadlockDetail.map((d) => `${d.vid} holds Q${d.holds}, waits Q${d.wants}`).join(' · ');
+      b.hidden = false;
+      requestAnimationFrame(() => requestAnimationFrame(() => b.classList.add('show')));
+    }
+  }
+}
+
+function checkEnd() {
+  if (state.ended) return;
+  const allDone = runs.every((r) => r.sim.done);
+  if (!allDone) return;
+  const endT = Math.max(...runs.map((r) => r.sim.endTime));
+  if (state.t < endT + 2.5) return;
+  state.ended = true;
+  const sim = focused().sim;
+  const s = sim.summary();
+  if (state.view === 'single') {
+    $('done-title').textContent = sim.deadlockChain ? 'Run aborted by the watchdog' : 'Run complete';
+    $('done-text').textContent = sim.deadlockChain
+      ? `0 of ${s.total} vehicles crossed. Circular wait froze the junction.`
+      : `${s.crossed}/${s.total} crossed · ${s.collisions} collisions · avg wait ${s.avg_wait.toFixed(1)} s · ${s.throughput.toFixed(1)} veh/min`;
+    $('done-toast').hidden = false;
+  }
+  compare.play();
+}
+
+// ------------------------------------------------------------------ teacher mode
+let teacherOpen = false;
+function checkTeacher() {
+  if (!state.teacher || teacherOpen) return;
+  for (const r of runs) {
+    const sim = r.sim;
+    if (sim.mode === 'unsafe' && !r.flags.collision && sim.collisionEvents.length) {
+      r.flags.collision = true; return showTeacher(TEACHER.collision(sim.collisionEvents[0]), sim.collisionEvents[0].t);
+    }
+    if (sim.mode === 'deadlock' && !r.flags.deadlock && sim.deadlockChain) {
+      r.flags.deadlock = true; const dt0 = sim.log.find((l) => l.type === 'DEADLOCK').t; return showTeacher(TEACHER.deadlock(sim.deadlockChain, dt0), dt0);
+    }
+    if (sim.mode === 'signal' && !r.flags.ew) {
+      const e = sim.log.find((l) => l.type === 'SIGNAL' && l.phase === 'EW' && l.state === 'GREEN');
+      if (e) { r.flags.ew = true; return showTeacher(TEACHER.ewgreen(), e.t); }
+    }
+    if (sim.mode === 'ordered' && !r.flags.starve) {
+      for (const s of sim.vs.values()) {
+        if ((s.state === 'waiting' || s.state === 'holding') && s.arrivedAt != null && state.t - s.arrivedAt > 30) {
+          r.flags.starve = true; return showTeacher(TEACHER.starve(s.v.id, state.t - s.arrivedAt), state.t);
+        }
+      }
+    }
+  }
+}
+function showTeacher(c, t) {
+  teacherOpen = true;
+  setPlaying(false);
+  $('teacher-title').textContent = c.title;
+  $('teacher-text').textContent = c.text;
+  $('teacher-say').textContent = `Say: “${c.say}”`;
+  $('teacher-time').textContent = `t = ${t.toFixed(1)} s`;
+  $('teacher-card').hidden = false;
+  $('teacher-next').focus({ preventScroll: true });
+}
+function hideTeacher() { teacherOpen = false; $('teacher-card').hidden = true; }
+function setTeacher(on) {
+  state.teacher = on;
+  $('btn-teacher').setAttribute('aria-pressed', String(on));
+  if (!on) hideTeacher();
+}
+
+// ------------------------------------------------------------------ drawer
+function buildDrawer() {
+  const box = $('terms');
+  for (const t of TERMS) {
+    if (t.group) { const h = document.createElement('p'); h.className = 'term-group'; h.textContent = t.group; box.appendChild(h); continue; }
+    const el = document.createElement('div');
+    el.className = 'term'; el.tabIndex = 0; el.dataset.key = t.key;
+    el.innerHTML = `<h3>${t.title}<span class="tag">${t.tag}</span></h3><p>${t.text}</p>
+      <div class="where"><span>${t.where}</span>${t.show ? `<button class="btn tiny" data-show="${t.show}">Show in ${MODE_NAMES[t.show]}</button>` : ''}</div>`;
+    const on = () => setHighlight(t);
+    const off = () => setHighlight(null);
+    el.addEventListener('mouseenter', on); el.addEventListener('focusin', on);
+    el.addEventListener('mouseleave', off); el.addEventListener('focusout', off);
+    const btn = el.querySelector('[data-show]');
+    if (btn) btn.addEventListener('click', () => { if (state.view !== 'single') state.view = 'single'; setMode(t.show); });
+    box.appendChild(el);
+  }
+}
+function setHighlight(t) {
+  state.highlight = t ? t.key : null;
+  for (const r of runs) r.renderer.highlight = state.highlight;
+  for (const id of ['kernel-card', 'metrics-card']) $(id).classList.toggle('hl', !!t && t.dom.includes(id));
+  $('stage').classList.toggle('glow-critical', !!t && t.key === 'critical');
+}
+function openDrawer(open) {
+  const d = $('drawer');
+  d.classList.toggle('open', open);
+  d.setAttribute('aria-hidden', String(!open));
+  d.inert = !open;
+  $('btn-how').setAttribute('aria-expanded', String(open));
+  $('scrim').hidden = !open || window.innerWidth > 1020;
+  if (open) setTimeout(() => $('btn-drawer-close').focus({ preventScroll: true }), 50);
+  else { setHighlight(null); $('btn-how').focus({ preventScroll: true }); }
+}
+
+// ------------------------------------------------------------------ loop
+let last = performance.now();
+function frame(now) {
+  const realDt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+  last = now;
+  let dt = 0;
+  if (state.playing) {
+    dt = realDt * BASE_RATE * SPEEDS[state.speedIdx];
+    state.t += dt;
+  }
+  for (const r of runs) {
+    if (state.t >= 0) r.sim.advanceTo(state.t);
+    r.renderer.update(r.sim, state.t, dt);
+  }
+  if (state.stepping) {
+    const st = state.stepping;
+    if (focused().sim.log.length > st.len || state.t >= st.limit || focused().sim.done) { state.stepping = null; setPlaying(false); }
+  }
+  for (const r of runs) {
+    r.renderer.animate(realDt);
+    r.renderer.resize();
+    r.renderer.draw(r.sim, state.t);
+  }
+  checkBanner();
+  checkTeacher();
+  checkEnd();
+  updatePanels();
+  for (const c of Object.values(counters)) c.tick();
+  if (state.ended && state.playing && state.t > Math.max(...runs.map((r) => r.sim.endTime ?? 0)) + 8) setPlaying(false);
+  requestAnimationFrame(frame);
+}
+
+function step() {
+  if (state.playing && !state.stepping) { setPlaying(false); return; }
+  hideTeacher();
+  const sim = focused().sim;
+  state.stepping = { len: state.t < 0 ? 0 : sim.log.length, limit: Math.max(0, state.t) + 15 };
+  if (state.t < 0) state.stepping.len = sim.log.length;
+  setPlaying(true);
+}
+
+function isVisible(el) {
+  const r = el.getBoundingClientRect();
+  return r.top < window.innerHeight && r.bottom > 0;
+}
+
+// ------------------------------------------------------------------ wiring
+const log = new EventLog($('log'), $('filters'), $('btn-follow'));
+const compare = new Compare($('compare-grid'), $('perdir'), $('compare-table'), $('compare-sub'));
+
+document.querySelectorAll('.mode').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode, { restart: true })));
+$('modes').addEventListener('keydown', (e) => {
+  if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+  e.preventDefault(); e.stopPropagation();
+  const i = MODES.indexOf(state.mode);
+  const n = MODES[(i + (e.key === 'ArrowRight' ? 1 : 3)) % 4];
+  setMode(n);
+  document.querySelector(`.mode[data-mode="${n}"]`).focus();
+});
+document.querySelectorAll('.vt').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
+$('btn-play').addEventListener('click', () => { state.stepping = null; hideTeacher(); setPlaying(!state.playing); });
+$('btn-step').addEventListener('click', step);
+$('btn-restart').addEventListener('click', restart);
+$('speed').addEventListener('input', (e) => setSpeed(Number(e.target.value)));
+$('seed').addEventListener('change', (e) => {
+  let v = Math.trunc(Number(e.target.value));
+  if (!Number.isFinite(v) || v < 0) v = 7;
+  v = Math.min(999999, v);
+  e.target.value = String(v);
+  state.seed = v;
+  vehicles = makeVehicles(v);
+  computeResults();
+  restart();
+});
+$('btn-teacher').addEventListener('click', () => setTeacher(!state.teacher));
+$('teacher-next').addEventListener('click', () => { hideTeacher(); setPlaying(true); });
+$('teacher-off').addEventListener('click', () => { setTeacher(false); setPlaying(true); });
+$('btn-how').addEventListener('click', () => openDrawer(!$('drawer').classList.contains('open')));
+$('btn-drawer-close').addEventListener('click', () => openDrawer(false));
+$('scrim').addEventListener('click', () => openDrawer(false));
+$('btn-compare').addEventListener('click', () => { $('compare').scrollIntoView({ behavior: reducedMotion.matches ? 'auto' : 'smooth' }); compare.play(); });
+$('btn-replay-compare').addEventListener('click', () => compare.play());
+window.addEventListener('resize', positionGlider);
+
+document.addEventListener('keydown', (e) => {
+  if (e.target.closest('input, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (e.key === 'Escape') { if ($('drawer').classList.contains('open')) openDrawer(false); else if (teacherOpen) { hideTeacher(); setPlaying(true); } return; }
+  if (e.target.closest('button, [role=button], .term') && (e.key === ' ' || e.key === 'Enter')) return;
+  if (e.key === ' ') { e.preventDefault(); $('btn-play').click(); }
+  else if (e.key === 'ArrowRight' && !e.target.closest('[role=tablist]')) { e.preventDefault(); step(); }
+  else if (k === 'r') restart();
+  else if (['1', '2', '3', '4'].includes(k)) setMode(MODES[Number(k) - 1]);
+  else if (k === 'g') setView(state.view === 'grid' ? 'single' : 'grid');
+  else if (k === 'h') openDrawer(!$('drawer').classList.contains('open'));
+  else if (k === 't') setTeacher(!state.teacher);
+});
+
+const io = new IntersectionObserver((entries) => {
+  for (const en of entries) if (en.isIntersecting && !compare.played) compare.play();
+}, { threshold: 0.25 });
+io.observe($('compare'));
+reducedMotion.addEventListener?.('change', () => { for (const r of runs) r.renderer.reducedMotion = reducedMotion.matches; });
+
+// URL params (?mode=deadlock&view=grid&seed=7&speed=2&teacher=1) for demos and screenshots
+const params = new URLSearchParams(location.search);
+if (MODES.includes(params.get('mode'))) state.mode = params.get('mode');
+if (params.get('view') === 'grid') state.view = 'grid';
+if (params.has('seed')) { state.seed = Math.max(0, Math.trunc(Number(params.get('seed')) || 7)); $('seed').value = String(state.seed); vehicles = makeVehicles(state.seed); }
+if (params.has('speed')) { const i = SPEEDS.indexOf(Number(params.get('speed'))); if (i >= 0) state.speedIdx = i; }
+if (params.get('teacher') === '1') setTeacher(true);
+
+buildDrawer();
+setSpeed(state.speedIdx);
+computeResults();
+restart();
+if (params.has('t')) { const target = Number(params.get('t')); while (state.t < target) { state.t = Math.min(target, state.t + 0.05); for (const r of runs) { if (state.t >= 0) r.sim.advanceTo(state.t); r.renderer.update(r.sim, state.t, 0.05); } } }
+if (params.get('paused') === '1') setPlaying(false);
+document.fonts?.ready.then(positionGlider);
+window.__junction = { state, get runs() { return runs; } }; // debugging / automated checks
+requestAnimationFrame(frame);
+
+export { PHASE };

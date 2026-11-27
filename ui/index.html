@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Semaphore Junction</title>
+  <meta name="description" content="Interactive simulator: traffic control at a four-way intersection using semaphores. Race conditions, deadlock, lock ordering and signal scheduling, side by side." />
+  <meta name="theme-color" content="#05070d" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2305070d'/%3E%3Crect x='7' y='7' width='8' height='8' rx='2' fill='%233cf2a0'/%3E%3Crect x='17' y='7' width='8' height='8' rx='2' fill='%23ffb547'/%3E%3Crect x='17' y='17' width='8' height='8' rx='2' fill='%2338e1ff'/%3E%3Crect x='7' y='17' width='8' height='8' rx='2' fill='%238f7bff'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z" fill="currentColor"/></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6.5" y="5" width="4" height="14" rx="1.2" fill="currentColor"/><rect x="13.5" y="5" width="4" height="14" rx="1.2" fill="currentColor"/></symbol>
+      <symbol id="i-step" viewBox="0 0 24 24"><path d="M6 6.2v11.6a.8.8 0 0 0 1.2.7l8.6-5.8a.8.8 0 0 0 0-1.4L7.2 5.5a.8.8 0 0 0-1.2.7Z" fill="currentColor"/><rect x="16.5" y="5.5" width="2.5" height="13" rx="1" fill="currentColor"/></symbol>
+      <symbol id="i-restart" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4.5v4h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="13" y="4" width="7" height="7" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="4" y="13" width="7" height="7" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="13" y="13" width="7" height="7" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+      <symbol id="i-single" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 4v16M4 12h16" stroke="currentColor" stroke-width="1.2" opacity=".5"/></symbol>
+      <symbol id="i-book" viewBox="0 0 24 24"><path d="M5 5.5A1.5 1.5 0 0 1 6.5 4H18v14H6.5A1.5 1.5 0 0 0 5 19.5v-14ZM5 19.5A1.5 1.5 0 0 0 6.5 21H18v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 8.5h5.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+      <symbol id="i-teacher" viewBox="0 0 24 24"><path d="M3 9.5 12 5l9 4.5-9 4.5-9-4.5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M7 11.5v4c0 1.4 2.2 2.8 5 2.8s5-1.4 5-2.8v-4M21 9.5v5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-chart" viewBox="0 0 24 24"><path d="M5 19V9M10 19V5M15 19v-7M20 19v-4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 5 13.5h6L10 21l8-10.5h-6L13 3Z" fill="currentColor"/></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+      <symbol id="i-cycle" viewBox="0 0 24 24"><path d="M19 12a7 7 0 0 1-12 4.9M5 12a7 7 0 0 1 12-4.9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M17 3.5v3.6h-3.6M7 20.5v-3.6h3.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-signal" viewBox="0 0 24 24"><rect x="8" y="2.5" width="8" height="19" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="7.5" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor" opacity=".5"/><circle cx="12" cy="16.5" r="1.6" fill="currentColor" opacity=".5"/></symbol>
+      <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4 2.8 19.5h18.4L12 4Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 10v4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="17" r="1.1" fill="currentColor"/></symbol>
+      <symbol id="i-order" viewBox="0 0 24 24"><path d="M5 7h10M5 12h7M5 17h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M18 5v13m0 0-2.5-2.5M18 18l2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-follow" viewBox="0 0 24 24"><path d="M12 5v13m0 0-5-5m5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    </defs>
+  </svg>
+
+  <div class="mesh" aria-hidden="true"><span></span><span></span><span></span></div>
+  <div class="flash" id="flash" aria-hidden="true"></div>
+
+  <header class="hero">
+    <div class="brand">
+      <div class="logo" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <div>
+        <p class="eyebrow">Operating Systems · Problem 12</p>
+        <h1>Semaphore Junction</h1>
+        <p class="tagline">Four quadrants, four semaphores, one intersection. Watch a race condition, a deadlock, lock ordering and a fair signal schedule play out on the same 22 vehicles.</p>
+      </div>
+    </div>
+    <div class="hero-actions">
+      <button class="btn ghost" id="btn-teacher" aria-pressed="false" title="Pause at key moments with talking points (T)">
+        <svg><use href="#i-teacher"/></svg><span>Teacher mode</span>
+      </button>
+      <button class="btn ghost" id="btn-how" aria-expanded="false" aria-controls="drawer" title="Concepts explained (H)">
+        <svg><use href="#i-book"/></svg><span>How it works</span>
+      </button>
+    </div>
+  </header>
+
+  <nav class="modebar" aria-label="Simulation mode">
+    <div class="modes" role="tablist" id="modes">
+      <button role="tab" class="mode" data-mode="unsafe" aria-selected="false">
+        <span class="mode-ic"><svg><use href="#i-bolt"/></svg></span>
+        <span class="mode-txt"><b>Unsafe</b><small>No semaphores</small></span><kbd>1</kbd>
+      </button>
+      <button role="tab" class="mode" data-mode="deadlock" aria-selected="false">
+        <span class="mode-ic"><svg><use href="#i-cycle"/></svg></span>
+        <span class="mode-txt"><b>Deadlock</b><small>Naive lock order</small></span><kbd>2</kbd>
+      </button>
+      <button role="tab" class="mode" data-mode="ordered" aria-selected="false">
+        <span class="mode-ic"><svg><use href="#i-order"/></svg></span>
+        <span class="mode-txt"><b>Ordered</b><small>Global lock order</small></span><kbd>3</kbd>
+      </button>
+      <button role="tab" class="mode" data-mode="signal" aria-selected="true">
+        <span class="mode-ic"><svg><use href="#i-signal"/></svg></span>
+        <span class="mode-txt"><b>Signal</b><small>Semaphores + lights</small></span><kbd>4</kbd>
+      </button>
+      <span class="mode-glider" aria-hidden="true"></span>
+    </div>
+    <div class="viewtoggle" role="group" aria-label="View">
+      <button class="vt" data-view="single" aria-pressed="true" title="Single intersection"><svg><use href="#i-single"/></svg><span>Focus</span></button>
+      <button class="vt" data-view="grid" aria-pressed="false" title="All four modes side by side (G)"><svg><use href="#i-grid"/></svg><span>All four</span></button>
+    </div>
+  </nav>
+
+  <main class="layout">
+    <section class="stage-col">
+      <div class="card stage" id="stage">
+        <div class="stage-hud">
+          <div class="hud-left">
+            <span class="chip mode-chip" id="hud-mode">Signal</span>
+            <span class="clock" id="hud-clock">t = 0.0 s</span>
+          </div>
+          <div class="hud-right" id="hud-phase"></div>
+        </div>
+        <div class="canvas-wrap" id="single-wrap">
+          <canvas id="main-canvas" aria-label="Animated top-down intersection" role="img"></canvas>
+          <div class="banner" id="banner" role="alert" aria-live="assertive" hidden>
+            <div class="banner-ic"><svg><use href="#i-warn"/></svg></div>
+            <div>
+              <strong>Deadlock detected</strong>
+              <p class="cycle" id="banner-cycle"></p>
+              <p class="banner-detail" id="banner-detail"></p>
+            </div>
+          </div>
+          <div class="toast" id="done-toast" hidden>
+            <div>
+              <strong id="done-title">Run complete</strong>
+              <p id="done-text"></p>
+            </div>
+            <button class="btn small accent" id="btn-compare"><svg><use href="#i-chart"/></svg><span>Compare modes</span></button>
+          </div>
+          <div class="coll-counter" id="coll-counter" hidden><span class="lbl">Collisions</span><span class="num" id="coll-num">0</span></div>
+        </div>
+        <div class="grid-wrap" id="grid-wrap" hidden></div>
+        <div class="legend" aria-label="Legend">
+          <span><i class="sw free"></i>Free (sem = 1)</span>
+          <span><i class="sw held"></i>Held (sem = 0)</span>
+          <span><i class="sw contested"></i>Contested</span>
+          <span><i class="sw danger"></i>Collision / deadlock</span>
+          <span><i class="sw arrow"></i>Waits for</span>
+        </div>
+      </div>
+
+      <div class="card controls" role="toolbar" aria-label="Playback controls">
+        <div class="ctl-group">
+          <button class="btn icon primary" id="btn-play" title="Play / pause (Space)" aria-label="Pause">
+            <svg class="ic-pause"><use href="#i-pause"/></svg><svg class="ic-play"><use href="#i-play"/></svg>
+          </button>
+          <button class="btn icon" id="btn-step" title="Step to next event (Right arrow)" aria-label="Step to next event"><svg><use href="#i-step"/></svg></button>
+          <button class="btn icon" id="btn-restart" title="Restart (R)" aria-label="Restart"><svg><use href="#i-restart"/></svg></button>
+        </div>
+        <label class="ctl speed">
+          <span class="ctl-lbl">Speed</span>
+          <input type="range" id="speed" min="0" max="4" step="1" value="1" aria-valuetext="1x" />
+          <output id="speed-out">1x</output>
+        </label>
+        <label class="ctl seed">
+          <span class="ctl-lbl">Seed</span>
+          <input type="number" id="seed" value="7" min="0" max="999999" inputmode="numeric" />
+        </label>
+        <div class="progress" aria-hidden="true"><div class="bar" id="progress-bar"></div></div>
+      </div>
+    </section>
+
+    <aside class="side-col">
+      <div class="card metrics" id="metrics-card">
+        <div class="card-head">
+          <h2>Live metrics</h2>
+          <span class="chip subtle" id="metrics-mode">Signal</span>
+        </div>
+        <div class="kpis">
+          <div class="kpi"><span class="k-lbl">Crossed</span><span class="k-val"><b data-metric="crossed">0</b><small>/22</small></span></div>
+          <div class="kpi danger-kpi"><span class="k-lbl">Collisions</span><span class="k-val"><b data-metric="collisions">0</b></span></div>
+          <div class="kpi"><span class="k-lbl">Avg wait</span><span class="k-val"><b data-metric="avg">0.0</b><small>s</small></span></div>
+          <div class="kpi"><span class="k-lbl">Max wait</span><span class="k-val"><b data-metric="max">0.0</b><small>s</small></span></div>
+          <div class="kpi wide"><span class="k-lbl">Throughput</span><span class="k-val"><b data-metric="vpm">0.0</b><small>vehicles / min</small></span></div>
+        </div>
+        <div class="dirwait">
+          <div class="dw-head"><span>Average wait per direction</span><span class="dim">seconds</span></div>
+          <div class="dw-rows" id="dir-rows"></div>
+        </div>
+      </div>
+
+      <div class="card kernel" id="kernel-card">
+        <div class="card-head">
+          <h2>Semaphore table</h2>
+          <span class="chip subtle" title="Shared state is protected by a mutex">mutex-protected</span>
+        </div>
+        <table class="semtable" aria-label="Semaphore values">
+          <thead><tr><th scope="col">Sem</th><th scope="col">Value</th><th scope="col">Holder</th><th scope="col">Waiting</th></tr></thead>
+          <tbody id="sem-body"></tbody>
+        </table>
+      </div>
+
+      <div class="card logcard">
+        <div class="card-head">
+          <h2>Event log</h2>
+          <button class="btn tiny" id="btn-follow" aria-pressed="true" title="Auto-scroll"><svg><use href="#i-follow"/></svg><span>Follow</span></button>
+        </div>
+        <div class="filters" id="filters" role="group" aria-label="Filter log by type"></div>
+        <div class="terminal" id="log" role="log" aria-live="off" tabindex="0"></div>
+      </div>
+    </aside>
+  </main>
+
+  <section class="compare" id="compare" aria-labelledby="compare-title">
+    <div class="compare-head">
+      <div>
+        <p class="eyebrow">Same seed · same vehicles · four strategies</p>
+        <h2 id="compare-title">How the four modes compare</h2>
+        <p class="dim" id="compare-sub">Computed by the same engine, run to completion for every mode.</p>
+      </div>
+      <button class="btn ghost" id="btn-replay-compare"><svg><use href="#i-restart"/></svg><span>Replay animation</span></button>
+    </div>
+    <div class="compare-grid" id="compare-grid"></div>
+    <div class="card perdir" id="perdir"></div>
+    <details class="card tableview">
+      <summary>Show as table <svg><use href="#i-down"/></svg></summary>
+      <div class="table-scroll"><table id="compare-table"></table></div>
+    </details>
+  </section>
+
+  <footer class="foot">
+    <p>Logic ported line-for-line from <code>traffic_semaphore.py</code>: quadrant semaphores Q0–Q3, lane semaphores, traffic-light controller and deadlock watchdog. Times are simulated seconds.</p>
+    <p class="keys"><span><kbd>Space</kbd>play/pause</span><span><kbd>&rarr;</kbd>step</span><span><kbd>R</kbd>restart</span><span><kbd>1</kbd>–<kbd>4</kbd>mode</span><span><kbd>G</kbd>side by side</span><span><kbd>H</kbd>how it works</span><span><kbd>T</kbd>teacher mode</span></p>
+  </footer>
+
+  <div class="scrim" id="scrim" hidden></div>
+  <aside class="drawer" id="drawer" aria-label="How it works" aria-hidden="true" inert>
+    <div class="drawer-head">
+      <h2>How it works</h2>
+      <button class="btn icon ghost" id="btn-drawer-close" aria-label="Close"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <p class="dim drawer-intro">Hover or focus a term to light up the matching part of the simulation.</p>
+    <div class="terms" id="terms"></div>
+  </aside>
+
+  <div class="teacher-card" id="teacher-card" role="dialog" aria-modal="false" aria-labelledby="teacher-title" hidden>
+    <div class="tc-top"><span class="chip teacher-chip"><svg><use href="#i-teacher"/></svg>Teacher mode</span><span class="tc-time" id="teacher-time"></span></div>
+    <h3 id="teacher-title"></h3>
+    <p id="teacher-text"></p>
+    <p class="say" id="teacher-say"></p>
+    <div class="tc-actions">
+      <button class="btn small ghost" id="teacher-off">Turn off</button>
+      <button class="btn small accent" id="teacher-next">Continue</button>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

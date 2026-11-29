@@ -514,9 +514,8 @@ output { font: 600 13px/1 var(--f-mono); min-width: 34px; color: var(--cyan); }
 .seg-b:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
 
 /* ---------- 3D full screen ---------- */
-.canvas-wrap.expanded { position: fixed; z-index: 60; margin: 0; border-radius: 14px; box-shadow: 0 30px 80px -20px rgba(0, 0, 0, .9); }
-.canvas-wrap.expanded.x-anim { transition: top .55s var(--ease), left .55s var(--ease), width .55s var(--ease), height .55s var(--ease), border-radius .55s var(--ease); border-radius: 0; }
-.canvas-wrap.expanded.x-out { border-radius: 14px; }
+.canvas-wrap.expanded { position: fixed; z-index: 60; top: 0; left: 0; width: 100vw; height: 100vh; max-height: none; aspect-ratio: auto; margin: 0; border-radius: 0; transform-origin: 0 0; will-change: transform; }
+.canvas-wrap.expanded.x-anim { transition: transform .45s var(--ease); }
 body.x3d { overflow: hidden; }
 body.x3d::after { content: ""; position: fixed; inset: 0; z-index: 55; background: rgba(2, 4, 10, .7); animation: xfade .4s var(--ease); }
 @keyframes xfade { from { opacity: 0; } }

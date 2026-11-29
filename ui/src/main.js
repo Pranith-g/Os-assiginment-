@@ -224,6 +224,9 @@ function setExpanded(on) {
   const animate = !reducedMotion.matches;
   expanded = on;
   document.body.classList.toggle('x3d', on);
+  // FLIP: the box jumps to its final size at once (so the 3D renderer resizes once, not on
+  // every animation frame), then a GPU-only transform animates it from where it was.
+  const flipFrom = (r) => `translate(${r.left}px, ${r.top}px) scale(${r.width / innerWidth}, ${r.height / innerHeight})`;
   if (on) {
     lastActivity = performance.now();
     const r = wrap.getBoundingClientRect();
@@ -231,17 +234,17 @@ function setExpanded(on) {
     placeholder.className = 'canvas-wrap x-placeholder';
     placeholder.style.height = `${r.height}px`;
     wrap.before(placeholder);
-    Object.assign(wrap.style, { top: `${r.top}px`, left: `${r.left}px`, width: `${r.width}px`, height: `${r.height}px` });
     wrap.classList.add('expanded');
-    void wrap.offsetWidth;
-    wrap.classList.add('x-anim');
-    Object.assign(wrap.style, { top: '0px', left: '0px', width: '100vw', height: '100vh' });
-    if (!animate) wrap.classList.remove('x-anim');
+    if (animate) {
+      wrap.style.transform = flipFrom(r);
+      void wrap.offsetWidth;
+      wrap.classList.add('x-anim');
+      wrap.style.transform = '';
+    }
     $('xhud').setAttribute('aria-hidden', 'false');
     updateHud(focused().sim);
   } else {
     const r = placeholder.getBoundingClientRect();
-    Object.assign(wrap.style, { top: `${r.top}px`, left: `${r.left}px`, width: `${r.width}px`, height: `${r.height}px` });
     $('xhud').setAttribute('aria-hidden', 'true');
     $('car-tip').hidden = true;
     const done = () => {
@@ -249,7 +252,11 @@ function setExpanded(on) {
       wrap.removeAttribute('style');
       placeholder?.remove(); placeholder = null;
     };
-    if (animate) { wrap.classList.add('x-out'); setTimeout(done, 520); } else done();
+    if (animate) {
+      wrap.classList.add('x-anim', 'x-out');
+      wrap.style.transform = flipFrom(r);
+      setTimeout(done, 460);
+    } else done();
   }
 }
 setInterval(() => { if (expanded && performance.now() - lastActivity > IDLE_MS) setExpanded(false); }, 500);

@@ -91,7 +91,7 @@ export class Renderer3D {
     this.time = 0;
     this.gl = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.gl.shadowMap.enabled = true;
-    this.gl.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.gl.shadowMap.type = THREE.PCFShadowMap;
     this.gl.toneMapping = THREE.ACESFilmicToneMapping;
     this.gl.toneMappingExposure = 1.05;
     this.scene = new THREE.Scene();
@@ -112,6 +112,7 @@ export class Renderer3D {
     this.hubMat = this._mat(0x9aa6c2, { metalness: 0.8, roughness: 0.3 });
     this.beamGeo = new THREE.PlaneGeometry(0.62, 0.34);
     this.follow = null;   // vid the Follow camera is riding behind
+    this.quality = 1; this._ftSum = 0; this._ftN = 0; this._lastFrame = null;
     this.hovered = null;  // vid under the pointer
     this.shake = 0;
     this._buildStatic();
@@ -195,9 +196,12 @@ export class Renderer3D {
   }
 
   resize() {
-    const r = this.canvas.getBoundingClientRect();
-    const w = Math.max(50, Math.floor(r.width)), h = Math.max(50, Math.floor(r.height));
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // layout size (clientWidth), not getBoundingClientRect: the full-screen animation scales
+    // the canvas with a CSS transform, and that must not reallocate the GPU buffers each frame
+    const w = Math.max(50, this.canvas.clientWidth), h = Math.max(50, this.canvas.clientHeight);
+    // pixel ratio: at most 1.5 (bloom + shadows at 2x cost too much on laptops), lowered further
+    // by the adaptive quality step in draw() when frames get slow
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5) * this.quality;
     if (w === this.w && h === this.h && dpr === this.dpr) return;
     this.w = w; this.h = h; this.dpr = dpr;
     this.gl.setPixelRatio(dpr);
@@ -211,6 +215,23 @@ export class Renderer3D {
   }
 
   animate(realDt) { this.time += realDt; this.realDt = realDt; this.kin.animate(realDt); }
+
+  /** Adaptive resolution: watch real frame times and trade pixels for smoothness. */
+  _adaptQuality() {
+    const now = performance.now();
+    if (this._lastFrame != null) {
+      const ft = now - this._lastFrame;
+      if (ft < 250) { this._ftSum += ft; this._ftN++; }   // ignore tab switches
+    }
+    this._lastFrame = now;
+    if (this._ftN < 45) return;
+    const avg = this._ftSum / this._ftN;
+    this._ftSum = 0; this._ftN = 0;
+    let q = this.quality;
+    if (avg > 26) q = Math.max(0.55, q - 0.15);           // under ~38 fps: drop resolution
+    else if (avg < 17 && q < 1) q = Math.min(1, q + 0.1); // comfortably 60 fps: raise it back
+    if (q !== this.quality) { this.quality = q; this.resize(); }
+  }
   update(sim, t, dt) { this.kin.update(sim, t, dt); }
 
   // ------------------------------------------------------------------ static scene
@@ -234,7 +255,7 @@ export class Renderer3D {
     const sun = new THREE.DirectionalLight(0xfff4e0, 1.9);
     sun.position.set(-4, 9, -3);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(1024, 1024);
     Object.assign(sun.shadow.camera, { left: -4.5, right: 4.5, top: 4.5, bottom: -4.5, near: 1, far: 25 });
     sun.shadow.bias = -0.0008;
     S.add(sun);
@@ -443,10 +464,10 @@ export class Renderer3D {
   _clearArrows() {
     if (this.arrows) for (const a of this.arrows) { this.scene.remove(a); a.geometry.dispose(); }
     this.arrows = [];
+    this._arrowKey = null;
   }
 
   _drawArrows(sim, pulse) {
-    this._clearArrows();
     let edges = [];
     const deadlock = !!sim.deadlockDetail;
     if (deadlock) {
@@ -463,6 +484,11 @@ export class Renderer3D {
     const emph = this.highlight === 'circular' || this.highlight === 'holdwait';
     const mat = deadlock ? this.arrowMat.red : this.arrowMat.amber;
     mat.opacity = deadlock ? 0.75 + 0.25 * pulse : 0.9;
+    // same arrows as last frame (cars stood still)? keep the geometry instead of rebuilding it
+    const key = edges.map(([a, b]) => `${a}>${b}@${(this.kin.cars.get(a)?.s ?? 0).toFixed(2)},${(this.kin.cars.get(b)?.s ?? 0).toFixed(2)}`).join('|') + (deadlock ? 'D' : '') + (emph ? 'E' : '');
+    if (key === this._arrowKey) return;
+    this._arrowKey = key;
+    this._clearArrows();
     for (const [a, b] of edges) {
       const y = WALL_H * 1.25 + 0.14;
       const pa = this._carPos(a, y), pb = this._carPos(b, y);
@@ -675,6 +701,7 @@ export class Renderer3D {
     if (!this.reducedMotion) { this.dlRing.rotation.z += rdt * 0.6; this.stars.rotation.y += rdt * 0.004; }
 
     this._drawArrows(sim, pulse);
+    this._adaptQuality();
     if (this.followOn) this._followCam(sim);
     else if (this.tween) this._stepTween(rdt);
     else this.controls.update();

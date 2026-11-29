@@ -44,8 +44,9 @@ Python: `python traffic_semaphore.py` (same output as before, plus a fairness se
 | Command | What it does |
 |---|---|
 | `python traffic_semaphore.py --runs 5` | Repeats each mode 5 times and shows the spread of the average wait. Ordered varies between runs because the OS schedules the threads; signal does not. |
+| `python traffic_semaphore.py --right-turns 0.25` | About 1 in 4 vehicles turns right instead of left (same arrivals and speeds). Default 0 keeps the textbook all-left case |
 | `python traffic_semaphore.py --json out.json` | Also saves the vehicles, results and logs as JSON (for the report or other tools) |
-| `python -m unittest discover tests` | 9 tests: identical input to the browser port, race condition, deadlock cycle, safe modes, lights respected, signal fairer than ordered (about 4 s) |
+| `python -m unittest discover tests` | 13 tests: identical input to the browser port, race condition, deadlock cycle, safe modes, lights respected, signal fairer than ordered (about 4 s) |
 
 ## 60-second demo script
 
@@ -67,10 +68,15 @@ at the deadlock, at the first East-West green and at the first starving car in o
 Keyboard: `Space` play/pause, `→` step to the next event, `R` restart, `1`–`4` mode, `G` side by side, `D` 3D view, `H` how it works, `T` teacher mode.
 URL parameters also work for demos: `?mode=deadlock&view=grid&seed=7&speed=2&teacher=1` (`view` can be `single`, `grid` or `3d`).
 
+## Right turns (Left only / Mixed)
+
+The **Turns** switch next to the seed (or `?turns=mixed`) mixes in right turns. A right turn also crosses two quadrants, but the other way round the chain: N right uses Q0 → Q3, E right Q1 → Q0, S right Q2 → Q1, W right Q3 → Q2. The turn of each car comes from a separate random stream (`random.Random(seed * 7919 + 1)`), so arrivals and speeds are identical to the left-only run, and the browser and `traffic_semaphore.py --right-turns 0.25` pick exactly the same cars (checked for seeds 7, 42 and 999999). Seed 7 mixed: unsafe 39 collisions, deadlock still detected, signal 22/22 with 23.2 s average wait, the same in both. Left only stays the default so the deadlock demo and report numbers are unchanged. Cars blink their indicator on the side they turn to.
+
 ## 3D view, timeline and fairness
 
 ![3D deadlock](ui/docs/3d-deadlock.png)
 
+- **3D full screen**: click or drag the 3D scene and it grows smoothly to fill the window. Click empty space, press Esc or the × button, or leave it alone for 10 seconds, and it shrinks back into the page. Hover a car for a card (direction, turn, state, wait, quadrants held), and click a car to ride along behind it. The scene has a night sky with stars, lit office windows, glow on lamps, signals and brake lights, a fly-in when the 3D view opens, smooth camera moves between presets, a shockwave and short shake on every collision, and a red ring spinning over a deadlock.
 - **3D view** (the **3D** button or **D**): the same simulation in an orbitable 3D city. A held quadrant raises a translucent "lock wall" (amber when held, red for collision or deadlock), so mutual exclusion reads as a physical barrier. Wait-for arrows arc above the walls, and in deadlock they close into a ring. Camera presets: Orbit, Top, Street (driver's view from the north approach), Follow car (a chase camera that rides behind the next car through the junction) and Auto-rotate. Cars have spinning wheels, blinking left indicators, headlight beams and brake lights, and dip when they brake; street lamps light the roads. Three.js is loaded only when the 3D view is opened, so the 2D page stays small. If WebGL is off, it falls back to 2D.
 - **Semaphore timeline**: a Gantt chart under the controls with one row per quadrant and one bar per car that held it. An outlined bar means "held while still waiting for the second quadrant" (hold and wait). A solid bar means crossing. In unsafe mode the overlaps are red (each one is a collision), in deadlock the four bars are stuck forever, ordered shows the long Q0 holds that starve N and W, and signal sits under a strip of light phases. Click or drag to jump to any moment (arrow keys work too).
 - **Fairness**: Jain's fairness index of the per-direction average waits (1.00 = every direction waits the same). Signal 0.93 against ordered 0.73 on seed 7, which turns "signal is fairer" from a claim into a number. Shown in the comparison and printed by both the Python program and `npm run verify`.

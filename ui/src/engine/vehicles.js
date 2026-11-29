@@ -3,9 +3,10 @@ import { DIRS, VEHICLES_PER_DIR, ARRIVAL_GAP, SPEED_KMPH, CROSS_DISTANCE_M } fro
 
 const round = (x, n) => Number(x.toFixed(n)); // matches Python round() for non-tie doubles
 
-// Port of make_vehicles(seed)
-export function makeVehicles(seed) {
+// Port of make_vehicles(seed, right_turns)
+export function makeVehicles(seed, rightTurns = 0) {
   const rnd = new PyRandom(seed);
+  const turnRnd = new PyRandom(seed * 7919 + 1); // separate stream: arrivals and speeds never change
   const vehicles = [];
   let vid = 0;
   for (const d of DIRS) {
@@ -16,6 +17,7 @@ export function makeVehicles(seed) {
         id: `${d}${vid}`, dir: d, arrival: round(t, 1),
         speed: round(speed, 1),
         cross: round(CROSS_DISTANCE_M / (speed / 3.6), 2),
+        turn: turnRnd.random() < rightTurns ? 'R' : 'L',
         index: vid,
       });
       vid++;

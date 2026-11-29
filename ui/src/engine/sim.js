@@ -8,7 +8,7 @@
 //   { until: pred }          -> Condition.wait_for(pred)
 // Semaphore.release() (V / signal) hands the unit straight to a waiter.
 // Simulated time replaces wall-clock time, so a run is exactly reproducible.
-import { DIRS, NEEDS, PHASE, GREEN, YELLOW, ALL_RED, HOLD_MOVE, WATCHDOG_PERIOD, POLL_PERIOD } from './constants.js';
+import { DIRS, needsOf, PHASE, GREEN, YELLOW, ALL_RED, HOLD_MOVE, WATCHDOG_PERIOD, POLL_PERIOD } from './constants.js';
 
 const fmtT = (t) => t.toFixed(1).padStart(6, ' ');
 
@@ -288,14 +288,14 @@ export class Simulation {
 
   // ------------------------------------------------------------ vehicle thread
   *vehicle(v) {
-    const vid = v.id, d = v.dir, need = NEEDS[d];
+    const vid = v.id, d = v.dir, need = needsOf(v);
     const s = this.vs.get(vid);
     yield { sleep: v.arrival };
     if (this.abort) { s.state = 'aborted'; s.finishedAt = this.t; return; }
     const arrival = this.now();
     const rec = { ...v, wait: null, status: 'aborted' };
     s.state = 'waiting'; s.arrivedAt = arrival;
-    this.say('ARRIVE', `ARRIVE  ${vid} from ${d} at ${v.speed.toFixed(1)} km/h`, { vid });
+    this.say('ARRIVE', `ARRIVE  ${vid} from ${d} at ${v.speed.toFixed(1)} km/h${v.turn === 'R' ? ' turning right' : ''}`, { vid });
     let entered;
 
     if (this.mode === 'unsafe') {                         // no synchronisation

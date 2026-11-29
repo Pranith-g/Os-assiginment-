@@ -105,6 +105,15 @@
             <button class="btn tiny" data-cam="spin" aria-pressed="false">Auto-rotate</button>
           </div>
           <div class="loading-3d" id="loading-3d" hidden>Loading 3D…</div>
+          <div class="xhud" id="xhud" aria-hidden="true">
+            <div class="xhud-l"><span class="chip mode-chip" id="xhud-mode">Signal</span><span class="clock" id="xhud-clock">t = 0.0 s</span><span id="xhud-phase"></span></div>
+            <div class="xhud-r">
+              <button class="btn icon small" id="xhud-play" aria-label="Play or pause"><svg class="ic-pause"><use href="#i-pause"/></svg><svg class="ic-play"><use href="#i-play"/></svg></button>
+              <button class="btn icon small" id="xhud-close" aria-label="Back to the page (Esc)" title="Back to the page (Esc)"><svg><use href="#i-close"/></svg></button>
+            </div>
+          </div>
+          <div class="xhint" id="xhint" aria-hidden="true">Drag to orbit · Scroll to zoom · Click a car to ride along · Click empty space or Esc to go back</div>
+          <div class="car-tip" id="car-tip" hidden></div>
           <div class="banner" id="banner" role="alert" aria-live="assertive" hidden>
             <div class="banner-ic"><svg><use href="#i-warn"/></svg></div>
             <div>
@@ -149,6 +158,13 @@
           <span class="ctl-lbl">Seed</span>
           <input type="number" id="seed" value="7" min="0" max="999999" inputmode="numeric" />
         </label>
+        <div class="ctl turns" role="group" aria-label="Turns">
+          <span class="ctl-lbl">Turns</span>
+          <div class="seg">
+            <button class="seg-b" data-turns="left" aria-pressed="true" title="Every car turns left (the textbook deadlock case)">Left only</button>
+            <button class="seg-b" data-turns="mixed" aria-pressed="false" title="About 1 in 4 cars turns right instead">Mixed</button>
+          </div>
+        </div>
         <div class="progress" aria-hidden="true"><div class="bar" id="progress-bar"></div></div>
       </div>
 

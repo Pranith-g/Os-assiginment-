@@ -30,6 +30,25 @@ const ARC = (Math.PI / 2) * ARC_R;         // quarter turn
 const LB = START + OUT_OFF;                // straight east from x=-OUT_OFF to x=START
 export const PATH_LEN = LA + ARC + LB;
 
+// Canonical N right turn: straight down the same inbound lane into Q0, a tight right turn
+// through the corner of Q3 and out west along the W arm's outbound lane (y = OUT_OFF).
+const RA = 0.25;                          // turning radius, arc centre at the box corner (-H, 0)
+const LA_R = START;                        // straight from y = -START to y = 0
+const ARC_RT = (Math.PI / 2) * RA;
+const LB_R = START;
+export const PATH_LEN_R = LA_R + ARC_RT + LB_R;
+
+function canonicalRight(s) {
+  if (s <= LA_R) return [-IN_OFF, -START + s, Math.PI / 2];
+  if (s <= LA_R + ARC_RT) {
+    const phi = (s - LA_R) / RA;           // 0..pi/2
+    const cx = -IN_OFF - RA, cy = 0;
+    return [cx + RA * Math.cos(phi), cy + RA * Math.sin(phi), Math.PI / 2 + phi];
+  }
+  const u = s - LA_R - ARC_RT;
+  return [-IN_OFF - RA - u, OUT_OFF, Math.PI];
+}
+
 function canonical(s) {
   if (s <= LA) return [-IN_OFF, -START + s, Math.PI / 2];
   if (s <= LA + ARC) {
@@ -42,9 +61,12 @@ function canonical(s) {
   return [-OUT_OFF + u, -OUT_OFF, 0];
 }
 
-/** Position {x, y, a} of a car centre at arc length s along direction d's path. */
-export function pointAt(d, s) {
-  const [cx, cy, ca] = canonical(Math.max(-2, Math.min(PATH_LEN + 2, s)));
+/** Position {x, y, a} of a car centre at arc length s along direction d's path
+ *  (turn 'L' = left, the default; 'R' = right). */
+export function pointAt(d, s, turn = 'L') {
+  const [cx, cy, ca] = turn === 'R'
+    ? canonicalRight(Math.max(-2, Math.min(PATH_LEN_R + 2, s)))
+    : canonical(Math.max(-2, Math.min(PATH_LEN + 2, s)));
   const k = ROT[d];
   const [x, y] = rotate(cx, cy, k);
   return { x, y, a: rotAngle(ca, k) };
@@ -57,11 +79,17 @@ export const S_HOLD = LA + ARC - 0.05;                          // inside the fi
 export const S_BOUNDARY = LA + ARC + OUT_OFF;                   // first -> second quadrant boundary
 export const S_CLEAR = LA + ARC + OUT_OFF + H + CAR_L / 2 + 0.05; // rear has left the box
 export const QUEUE_STEP = CAR_L + GAP;
+// right-turn equivalents (the approach, and so S_STOP, is the same for both turns)
+export const S_HOLD_R = START - CAR_L / 2 - 0.02;               // front just short of Q3
+export const S_CLEAR_R = LA_R + ARC_RT + CAR_L / 2 + 0.05;       // rear has left the box going west
+export const sHold = (turn) => (turn === 'R' ? S_HOLD_R : S_HOLD);
+export const sClear = (turn) => (turn === 'R' ? S_CLEAR_R : S_CLEAR);
+export const pathLen = (turn) => (turn === 'R' ? PATH_LEN_R : PATH_LEN);
 
 /** Polyline of the full path, for drawing guides. */
-export function pathPolyline(d, step = 0.05) {
+export function pathPolyline(d, step = 0.05, turn = 'L') {
   const pts = [];
-  for (let s = 0; s <= PATH_LEN; s += step) pts.push(pointAt(d, s));
+  for (let s = 0; s <= pathLen(turn); s += step) pts.push(pointAt(d, s, turn));
   return pts;
 }
 

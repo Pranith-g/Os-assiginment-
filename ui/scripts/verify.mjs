@@ -36,6 +36,12 @@ const checks = [
   ['signal shares waiting more fairly than ordered (Jain index)', rows.signal.fairness > rows.ordered.fairness],
   ['timeline trace: no two holds of one quadrant overlap in safe modes', ['ordered', 'signal'].every((m) => noOverlap(traces[m], 'hold'))],
 ];
+// mixed left and right turns (the UI's "Mixed" switch): still safe in ordered and signal
+const mixed = makeVehicles(seed, 0.25);
+const mx = Object.fromEntries(['ordered', 'signal'].map((m) => [m, runHeadless(m, mixed)]));
+checks.push(['mixed turns: ordered and signal finish safely, no shared quadrant',
+  ['ordered', 'signal'].every((m) => mx[m].summary.crossed === mixed.length && mx[m].summary.collisions === 0
+    && !mx[m].summary.deadlock && noOverlap(mx[m].sim.trace, 'hold'))]);
 let ok = true;
 for (const [name, pass] of checks) { console.log(`${pass ? 'PASS' : 'FAIL'}  ${name}`); ok &&= pass; }
 process.exit(ok ? 0 : 1);

@@ -7,8 +7,12 @@
 // In Three.js x = east, z = south, y = up.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { Renderer, DIR_COLORS } from './renderer.js';
-import { H, CAR_L, CAR_W, QUADS, S_CLEAR, pointAt, quadCenter, lightPose, rotate } from './geometry.js';
+import { H, CAR_L, CAR_W, QUADS, quadCenter, lightPose, rotate, sClear } from './geometry.js';
 import { DIRS } from '../engine/constants.js';
 
 const C = { cyan: 0x38e1ff, amber: 0xffb547, red: 0xff4d6d, green: 0x3cf2a0, hl: 0xf2f5ff, dim: 0x8b97b3 };
@@ -16,10 +20,12 @@ const K = { N: 0, E: 1, S: 2, W: 3 };
 const WALL_H = 0.42;
 const LONG_WAIT = 20;
 const FAR = 13;
-const S_TURN_END = S_CLEAR;   // indicator stays on until the car has left the box
+const SKY_TOP = 0x03050b, HORIZON = 0x111a3a;
+const easeInOut = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
 const inCycleOf = (sim, vid) => !!(sim.deadlockChain && sim.deadlockChain.includes(vid));
 
 const CAMS = {
+  intro: { pos: [7.5, 8.5, -7.5], target: [0, 0, 0] },
   iso: { pos: [3.0, 3.7, 3.9], target: [0, 0, 0] },
   top: { pos: [0, 7.2, 0.01], target: [0, 0, 0] },
   street: { pos: [-0.75, 0.42, -3.4], target: [-0.3, 0.12, 0.2] },
@@ -51,6 +57,32 @@ function beamTexture() {
   return t;
 }
 
+function skyTexture() {
+  const c = document.createElement('canvas');
+  c.width = 4; c.height = 256;
+  const g = c.getContext('2d');
+  const grd = g.createLinearGradient(0, 0, 0, 256);
+  grd.addColorStop(0, '#02030a'); grd.addColorStop(0.42, '#070c1e'); grd.addColorStop(0.5, '#131d42'); grd.addColorStop(0.56, '#0b1124'); grd.addColorStop(1, '#05070d');
+  g.fillStyle = grd; g.fillRect(0, 0, 4, 256);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function windowTexture() {
+  // building facade at night: a grid of windows, some lit warm, some cool, most dark
+  const c = document.createElement('canvas');
+  c.width = 64; c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, 64, 128);
+  const r = rng(99);
+  for (let y = 6; y < 124; y += 9) for (let x = 5; x < 60; x += 9) {
+    const v = r();
+    if (v > 0.7) { g.fillStyle = v > 0.93 ? '#9fd8ff' : v > 0.82 ? '#ffd28a' : '#c98a3c'; g.globalAlpha = 0.55 + r() * 0.45; g.fillRect(x, y, 5, 5); }
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
 export class Renderer3D {
   constructor(canvas, labelsEl, { reducedMotion = false } = {}) {
     this.canvas = canvas; this.labelsEl = labelsEl;
@@ -63,8 +95,8 @@ export class Renderer3D {
     this.gl.toneMapping = THREE.ACESFilmicToneMapping;
     this.gl.toneMappingExposure = 1.05;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x060a14);
-    this.scene.fog = new THREE.Fog(0x060a14, 9, 20);
+    this.scene.background = new THREE.Color(SKY_TOP);
+    this.scene.fog = new THREE.Fog(HORIZON, 9, 22);
     this.camera = new THREE.PerspectiveCamera(42, 1, 0.05, 60);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
@@ -80,10 +112,21 @@ export class Renderer3D {
     this.hubMat = this._mat(0x9aa6c2, { metalness: 0.8, roughness: 0.3 });
     this.beamGeo = new THREE.PlaneGeometry(0.62, 0.34);
     this.follow = null;   // vid the Follow camera is riding behind
+    this.hovered = null;  // vid under the pointer
+    this.shake = 0;
     this._buildStatic();
-    this.setCamera('iso');
+    // post-processing: bloom makes lamps, signals, brake lights and lock walls glow
+    this.composer = new EffectComposer(this.gl);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.5, 0.45, 0.8);
+    this.composer.addPass(this.bloom);
+    this.composer.addPass(new OutputPass());
+    this.setCamera('intro', { instant: true });
     this.reset();
   }
+
+  /** Sweep in from high above the city to the default view (first open of the 3D view). */
+  intro() { this.setCamera('intro', { instant: true }); this.setCamera('iso', { duration: this.reducedMotion ? 0 : 2.8 }); }
 
   // ------------------------------------------------------------------ lifecycle
   reset() {
@@ -97,17 +140,58 @@ export class Renderer3D {
     this._clearArrows();
     if (this.flashes) for (const f of this.flashes.values()) this.scene.remove(f);
     this.flashes = new Map();
+    if (this.waves) for (const w of this.waves) this.scene.remove(w.ring);
+    this.waves = [];
+    this.hovered = null;
+    this.shake = 0;
   }
 
-  setCamera(name) {
+  setCamera(name, { instant = false, duration = 1.4, vid = null } = {}) {
     if (name === 'spin') { this.controls.autoRotate = !this.controls.autoRotate; return this.controls.autoRotate; }
-    if (name === 'follow') { this.followOn = true; this.follow = null; this.controls.enabled = false; return true; }
-    this.followOn = false; this.follow = null; this.controls.enabled = true;
+    if (name === 'follow') { this.followOn = true; this.follow = vid; this.followLocked = !!vid; this.controls.enabled = false; this.tween = null; return true; }
+    this.followOn = false; this.follow = null; this.followLocked = false; this.controls.enabled = true;
     const c = CAMS[name];
-    this.camera.position.set(...c.pos);
-    this.controls.target.set(...c.target);
-    this.controls.update();
+    const toPos = new THREE.Vector3(...c.pos), toT = new THREE.Vector3(...c.target);
+    if (instant || this.reducedMotion || duration <= 0) {
+      this.tween = null;
+      this.camera.position.copy(toPos); this.controls.target.copy(toT); this.controls.update();
+      return true;
+    }
+    // interpolate in spherical coordinates around the target, so the camera swings in an arc
+    const sphere = (pos, t) => new THREE.Spherical().setFromVector3(pos.clone().sub(t));
+    this.tween = { t: 0, dur: duration, fromT: this.controls.target.clone(), toT,
+      from: sphere(this.camera.position, this.controls.target), to: sphere(toPos, toT) };
+    // take the short way round
+    const dth = this.tween.to.theta - this.tween.from.theta;
+    if (dth > Math.PI) this.tween.from.theta += 2 * Math.PI; else if (dth < -Math.PI) this.tween.from.theta -= 2 * Math.PI;
+    this.controls.enabled = false;
     return true;
+  }
+
+  _stepTween(dt) {
+    const tw = this.tween;
+    tw.t = Math.min(1, tw.t + dt / tw.dur);
+    const k = easeInOut(tw.t);
+    const sp = new THREE.Spherical(
+      THREE.MathUtils.lerp(tw.from.radius, tw.to.radius, k),
+      THREE.MathUtils.lerp(tw.from.phi, tw.to.phi, k),
+      THREE.MathUtils.lerp(tw.from.theta, tw.to.theta, k));
+    const target = tw.fromT.clone().lerp(tw.toT, k);
+    this.controls.target.copy(target);
+    this.camera.position.setFromSpherical(sp).add(target);
+    this.camera.lookAt(target);
+    if (tw.t >= 1) { this.tween = null; this.controls.enabled = true; this.controls.update(); }
+  }
+
+  /** Vehicle id under a screen point (client coordinates), or null. */
+  pick(clientX, clientY) {
+    const r = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    this.ray = this.ray || new THREE.Raycaster();
+    this.ray.setFromCamera(ndc, this.camera);
+    const targets = [...this.carMeshes.values()].map((m) => m.hit);
+    const hit = this.ray.intersectObjects(targets, false)[0];
+    return hit ? hit.object.userData.vid : null;
   }
 
   resize() {
@@ -118,13 +202,15 @@ export class Renderer3D {
     this.w = w; this.h = h; this.dpr = dpr;
     this.gl.setPixelRatio(dpr);
     this.gl.setSize(w, h, false);
+    this.composer.setPixelRatio(dpr);
+    this.composer.setSize(w, h);
     this.camera.aspect = w / h;
     // keep the whole junction in frame on narrow (portrait) canvases
     this.camera.fov = w < h ? 58 : 42;
     this.camera.updateProjectionMatrix();
   }
 
-  animate(realDt) { this.time += realDt; this.kin.animate(realDt); }
+  animate(realDt) { this.time += realDt; this.realDt = realDt; this.kin.animate(realDt); }
   update(sim, t, dt) { this.kin.update(sim, t, dt); }
 
   // ------------------------------------------------------------------ static scene
@@ -153,6 +239,20 @@ export class Renderer3D {
     sun.shadow.bias = -0.0008;
     S.add(sun);
 
+    // sky dome with a faint horizon glow, and stars
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(40, 32, 16), new THREE.MeshBasicMaterial({ map: skyTexture(), side: THREE.BackSide, fog: false, depthWrite: false }));
+    S.add(sky);
+    const starPos = [];
+    const sr = rng(4242);
+    for (let i = 0; i < 900; i++) {
+      const th = sr() * Math.PI * 2, ph = Math.acos(0.08 + sr() * 0.92);
+      starPos.push(36 * Math.sin(ph) * Math.cos(th), 36 * Math.cos(ph), 36 * Math.sin(ph) * Math.sin(th));
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3));
+    this.stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xcfe0ff, size: 0.09, sizeAttenuation: true, fog: false, transparent: true, opacity: 0.85, depthWrite: false }));
+    S.add(this.stars);
+
     // asphalt everywhere, blocks raised on top
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), this._mat(0x0b1222));
     ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; S.add(ground);
@@ -162,7 +262,9 @@ export class Renderer3D {
     const rand = rng(12345);
     const bGeo = new THREE.BoxGeometry(1, 1, 1);
     bGeo.translate(0, 0.5, 0);
-    const bMat = this._mat(0xffffff, { roughness: 0.75 });
+    const facade = this._mat(0xffffff, { roughness: 0.75, emissive: 0xffffff, emissiveMap: windowTexture(), emissiveIntensity: 0.9 });
+    const roof = this._mat(0xffffff, { roughness: 0.9 });
+    const bMat = [facade, facade, roof, roof, facade, facade];   // box faces: +x -x +y -y +z -z
     const cells = [];
     for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
       const x0 = H + 0.3, w = FAR - x0;
@@ -272,6 +374,9 @@ export class Renderer3D {
       S.add(g);
       this.lights[d] = { g, lamps };
     }
+    this.dlRing = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.025, 8, 96), new THREE.MeshBasicMaterial({ color: C.red, transparent: true, opacity: 0 }));
+    this.dlRing.rotation.x = Math.PI / 2; this.dlRing.position.y = 0.9; S.add(this.dlRing);
+    this.waves = [];
     this.arrowMat = { amber: new THREE.MeshBasicMaterial({ color: C.amber, transparent: true, opacity: 0.9 }), red: new THREE.MeshBasicMaterial({ color: C.red }) };
   }
 
@@ -285,6 +390,7 @@ export class Renderer3D {
     const glass = new THREE.MeshStandardMaterial({ color: 0x0b1020, roughness: 0.2, metalness: 0.6, transparent: true });
     const lower = new THREE.Mesh(new THREE.BoxGeometry(CAR_L, 0.085, CAR_W), body);
     lower.position.y = 0.072; lower.castShadow = true; shell.add(lower);
+    lower.userData.vid = vid;
     const cabin = new THREE.Mesh(new THREE.BoxGeometry(CAR_L * 0.55, 0.07, CAR_W * 0.86), glass);
     cabin.position.set(-0.02, 0.147, 0); cabin.castShadow = true; shell.add(cabin);
     const roof = new THREE.Mesh(new THREE.BoxGeometry(CAR_L * 0.45, 0.012, CAR_W * 0.78), body);
@@ -302,11 +408,12 @@ export class Renderer3D {
       w.position.set(x, 0.036, z); g.add(w); wheels.push(w);
       const hub = new THREE.Mesh(this.hubGeo, this.hubMat); hub.position.z = z > 0 ? 0.012 : -0.012; w.add(hub);
     }
-    // left indicators (every path is a left turn): front and rear, on the car's left (-z)
+    // turn indicators, front and rear, on the side the car turns to (left = -z, right = +z)
     const blink = new THREE.MeshStandardMaterial({ color: 0x332200, emissive: C.amber, emissiveIntensity: 0 });
+    const side = this.kin.turnOf(vid) === 'R' ? 1 : -1;
     for (const x of [CAR_L / 2 + 0.002, -CAR_L / 2 - 0.002]) {
       const ind = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.018, 0.022), blink);
-      ind.position.set(x, 0.087, -CAR_W / 2 + 0.012); shell.add(ind);
+      ind.position.set(x, 0.087, side * (CAR_W / 2 - 0.012)); shell.add(ind);
     }
     // headlight beam on the road
     const beamMat = new THREE.MeshBasicMaterial({ color: 0xfff1c9, map: this.beamTex, transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending });
@@ -316,7 +423,7 @@ export class Renderer3D {
     const halo = new THREE.Mesh(new THREE.RingGeometry(0.25, 0.31, 32), haloMat);
     halo.rotation.x = -Math.PI / 2; halo.position.y = 0.01; g.add(halo);
     this.scene.add(g);
-    return { g, shell, body, glass, brake, halo, haloMat, wheels, blink, beamMat, lastS: null, pitch: 0, phase: Math.random() * 6 };
+    return { g, shell, hit: lower, color, body, glass, brake, halo, haloMat, wheels, blink, beamMat, lastS: null, pitch: 0, phase: Math.random() * 6, lift: 0 };
   }
 
   _disposeCar(m) {
@@ -328,7 +435,7 @@ export class Renderer3D {
   _carPos(vid, y = 0) {
     const c = this.kin.cars.get(vid);
     if (!c) return null;
-    const p = pointAt(vid[0], c.s);
+    const p = this.kin.pt(vid, c.s);
     return new THREE.Vector3(p.x, y, p.y);
   }
 
@@ -389,7 +496,8 @@ export class Renderer3D {
   // ------------------------------------------------------------------ follow camera
   _followCam(sim) {
     const kin = this.kin;
-    const alive = (vid) => { const c = kin.cars.get(vid); const st = sim.vs.get(vid)?.state; return c && !c.gone && c.s < S_TURN_END + 1.2 && !(st === 'aborted' && !inCycleOf(sim, vid)); };
+    const alive = (vid) => { const c = kin.cars.get(vid); const st = sim.vs.get(vid)?.state; return c && !c.gone && c.s < sClear(kin.turnOf(vid)) + 1.2 && !(st === 'aborted' && !inCycleOf(sim, vid)); };
+    if (this.follow && !alive(this.follow) && this.followLocked) this.followLocked = false;
     if (!this.follow || !alive(this.follow)) {
       // next car to go: one already crossing, else the longest-waiting car at a stop line
       const cands = [...sim.vs.values()].filter((s) => alive(s.v.id) && s.state !== 'pending' && s.state !== 'done');
@@ -399,7 +507,7 @@ export class Renderer3D {
       if (!this.follow) { this.camera.lookAt(0, 0, 0); return; }
     }
     const c = kin.cars.get(this.follow);
-    const p = pointAt(this.follow[0], c.s), ahead = pointAt(this.follow[0], c.s + 1.3);
+    const p = kin.pt(this.follow, c.s), ahead = kin.pt(this.follow, c.s + 1.3);
     const fx = Math.cos(p.a), fz = Math.sin(p.a);
     // over the right shoulder (above the median), so the queued car behind never blocks the view
     const want = new THREE.Vector3(p.x - fx * 0.95 - fz * 0.42, 0.74, p.y - fz * 0.95 + fx * 0.42);
@@ -445,7 +553,7 @@ export class Renderer3D {
     const css = (n) => `#${n.toString(16).padStart(6, '0')}`;
     for (const Q of this.quads) {
       const st = kin._quadState(sim, Q.q);
-      let col = C.green, wall = 0, tileOp = 0.22;
+      let col = C.green, wall = 0, tileOp = 0.1;
       if (st.kind === 'held' || st.kind === 'occupied') { col = C.amber; wall = WALL_H; tileOp = 0.4; }
       if (st.kind === 'contested') { col = C.amber; wall = WALL_H; tileOp = 0.3 + 0.25 * pulse; }
       if (st.kind === 'deadlock' || st.kind === 'conflict') { col = C.red; wall = WALL_H * 1.25; tileOp = 0.35 + 0.3 * pulse; }
@@ -454,7 +562,7 @@ export class Renderer3D {
       const emph = hl === 'semaphore' || (hl === 'mutual' && st.who) || (hl === 'nopreempt' && st.who);
       Q.tileMat.color.setHex(col); Q.tileMat.emissive.setHex(col);
       Q.tileMat.opacity = tileOp + (emph ? 0.2 : 0);
-      Q.tileMat.emissiveIntensity = emph ? 0.6 : 0.25;
+      Q.tileMat.emissiveIntensity = emph ? 0.6 : st.kind === 'free' ? 0.08 : 0.22;
       Q.wallMat.color.setHex(col); Q.wallMat.emissive.setHex(col);
       Q.wallMat.opacity = st.kind === 'deadlock' || st.kind === 'conflict' ? 0.16 + 0.12 * pulse : 0.13;
       Q.edges.material.color.setHex(col);
@@ -491,7 +599,7 @@ export class Renderer3D {
       let m = this.carMeshes.get(vid);
       if (!m) { m = this._makeCar(vid); this.carMeshes.set(vid, m); }
       const s = sim.vs.get(vid);
-      const p = pointAt(vid[0], car.s);
+      const p = kin.pt(vid, car.s);
       const inCycle = inCycleOf(sim, vid);
       m.g.position.set(p.x, 0, p.y);
       m.g.rotation.y = -p.a;
@@ -503,14 +611,19 @@ export class Renderer3D {
       m.shell.rotation.z = m.pitch;
       m.shell.position.y = car.v > 0.05 && !this.reducedMotion ? Math.sin(this.time * 22 + m.phase) * 0.0025 : 0;
       // left indicator blinks (about 1.5 Hz) until the car is through its turn
-      const turning = s.state !== 'pending' && car.s < S_TURN_END && !(s.state === 'aborted' && !inCycleOf(sim, vid));
+      const turning = s.state !== 'pending' && s.state !== 'done' && car.s < sClear(s.v.turn) && !(s.state === 'aborted' && !inCycle);
       m.blink.emissiveIntensity = turning && Math.sin((this.time + m.phase) * 9.4) > 0 ? 2.6 : 0;
       m.beamMat.opacity = 0.3 * car.alpha;
       const aborted = s.state === 'aborted' && s.arrivedAt != null;
       const op = car.alpha * (aborted && !inCycle ? 0.4 : 1);
       m.body.opacity = op; m.glass.opacity = op;
       m.body.transparent = m.glass.transparent = op < 0.999;
-      m.brake.emissiveIntensity = car.braking ? 2.2 : 0.2;
+      m.brake.emissiveIntensity = car.braking ? 2.6 : 0.2;
+      // hover: the car rises slightly and lights up
+      const hov = this.hovered === vid || (this.followOn && this.follow === vid);
+      m.lift += ((hov ? 0.06 : 0) - m.lift) * 0.2;
+      m.g.position.y = m.lift;
+      m.body.emissive.copy(m.color).multiplyScalar(hov ? 0.45 : 0);
       const waiting = s.state === 'waiting' || s.state === 'holding';
       const waited = waiting && s.arrivedAt != null ? Math.max(0, t - s.arrivedAt) : 0;
       const halo = inCycle ? C.red : (hl === 'holdwait' && s.state === 'holding') ? C.hl
@@ -526,11 +639,17 @@ export class Renderer3D {
       if (!seen.has(vid)) { this._disposeCar(m); this.carMeshes.delete(vid); const el = this.labels.get(vid); if (el) el.style.display = 'none'; }
     }
 
-    // collision flashes
+    // collision flashes + shockwave rings + a short camera shake
     const live = new Set(kin.bursts);
     for (const b of kin.bursts) {
       let f = this.flashes.get(b);
       if (!f) {
+        if (!this.reducedMotion) {
+          const ring = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 48), new THREE.MeshBasicMaterial({ color: C.red, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+          ring.rotation.x = -Math.PI / 2; ring.position.set(b.x, 0.03, b.y); ring.scale.setScalar(0.05);
+          this.scene.add(ring); this.waves.push({ ring, age: 0 });
+          this.shake = Math.min(1, this.shake + 0.5);
+        }
         f = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTex, color: C.red, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
         f.position.set(b.x, 0.2, b.y);
         this.scene.add(f); this.flashes.set(b, f);
@@ -541,8 +660,34 @@ export class Renderer3D {
     }
     for (const [b, f] of this.flashes) if (!live.has(b)) { this.scene.remove(f); f.material.dispose(); this.flashes.delete(b); }
 
+    const rdt = Math.min(0.05, this.realDt || 0.016);
+    for (const w of this.waves) {
+      w.age += rdt;
+      w.ring.scale.setScalar(0.05 + w.age * 1.4);
+      w.ring.material.opacity = Math.max(0, 0.9 - w.age * 1.3);
+    }
+    this.waves = this.waves.filter((w) => { if (w.age < 0.7) return true; this.scene.remove(w.ring); w.ring.geometry.dispose(); w.ring.material.dispose(); return false; });
+
+    // deadlock: a red ring spins above the frozen junction
+    const dl = !!sim.deadlockChain;
+    this.dlRing.material.opacity += ((dl ? 0.55 + 0.35 * pulse : 0) - this.dlRing.material.opacity) * 0.1;
+    this.dlRing.visible = this.dlRing.material.opacity > 0.01;
+    if (!this.reducedMotion) { this.dlRing.rotation.z += rdt * 0.6; this.stars.rotation.y += rdt * 0.004; }
+
     this._drawArrows(sim, pulse);
-    if (this.followOn) this._followCam(sim); else this.controls.update();
-    this.gl.render(this.scene, this.camera);
+    if (this.followOn) this._followCam(sim);
+    else if (this.tween) this._stepTween(rdt);
+    else this.controls.update();
+
+    // camera shake after a collision (applied only for this frame's render)
+    let off = null;
+    if (this.shake > 0.001 && !this.reducedMotion) {
+      const a = this.shake * 0.035;
+      off = new THREE.Vector3((Math.random() - 0.5) * a, (Math.random() - 0.5) * a, (Math.random() - 0.5) * a);
+      this.camera.position.add(off);
+      this.shake *= 0.86;
+    }
+    this.composer.render();
+    if (off) this.camera.position.sub(off);
   }
 }

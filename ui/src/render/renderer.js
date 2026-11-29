@@ -1,7 +1,7 @@
 // Canvas renderer. Reads Simulation state; never modifies it.
 import {
   H, R, CAR_L, CAR_W, PATH_LEN, S_STOP, S_HOLD, S_CLEAR, QUEUE_STEP, QUADS,
-  pointAt, quadCenter, lightPose, pathPolyline, rotate,
+  pointAt, quadCenter, lightPose, pathPolyline, rotate, sHold, sClear, pathLen,
 } from './geometry.js';
 import { DIRS, GREEN, YELLOW, ALL_RED, PHASE } from '../engine/constants.js';
 
@@ -40,7 +40,12 @@ export class Renderer {
     this.collisionIdx = 0;
     this.time = 0;
     this.deadlockAt = null;
+    this.turns = new Map();   // vid -> 'L' | 'R'
   }
+
+  /** Point on vehicle vid's own path (its direction and turn) at arc length s. */
+  pt(vid, s) { return pointAt(vid[0], s, this.turns.get(vid)); }
+  turnOf(vid) { return this.turns.get(vid) || 'L'; }
 
   resize() {
     const rect = this.canvas.getBoundingClientRect();
@@ -144,10 +149,12 @@ export class Renderer {
     ctx.fillStyle = '#0b1224'; ctx.fill();
     // faint paths
     for (const d of DIRS) {
-      const pts = pathPolyline(d, 0.04);
-      ctx.beginPath();
-      pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-      ctx.strokeStyle = hexA(DIR_COLORS[d], 0.08); ctx.lineWidth = 0.05; ctx.stroke();
+      for (const turn of this.mixed ? ['L', 'R'] : ['L']) {
+        const pts = pathPolyline(d, 0.04, turn);
+        ctx.beginPath();
+        pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+        ctx.strokeStyle = hexA(DIR_COLORS[d], turn === 'R' ? 0.06 : 0.08); ctx.lineWidth = 0.05; ctx.stroke();
+      }
     }
   }
 
@@ -172,12 +179,18 @@ export class Renderer {
   animate(realDt) { this.time += realDt; }
 
   update(sim, t, dt) {
+    if (this.turns.size !== sim.vehicles.length) {
+      for (const v of sim.vehicles) this.turns.set(v.id, v.turn || 'L');
+      const mixed = sim.vehicles.some((v) => v.turn === 'R');
+      if (mixed !== !!this.mixed) { this.mixed = mixed; if (this.size) this._drawBackground(); }
+    }
     const unsafe = sim.mode === 'unsafe';
     const targets = unsafe ? null : this._queueTargets(sim, t);
     for (const s of sim.vs.values()) {
       const v = s.v;
       let car = this.cars.get(v.id);
-      const spawnLead = unsafe ? (S_STOP / ((S_CLEAR - S_STOP) / v.cross)) + 0.2 : SPAWN_LEAD;
+      const S_CLR = sClear(v.turn), S_HLD = sHold(v.turn);
+      const spawnLead = unsafe ? (S_STOP / ((S_CLR - S_STOP) / v.cross)) + 0.2 : SPAWN_LEAD;
       if (!car) {
         if (t < v.arrival - spawnLead) continue;
         if (s.state === 'aborted' && s.arrivedAt == null && sim.abort && t >= v.arrival) continue;
@@ -190,12 +203,12 @@ export class Renderer {
       const prevV = car.v;
 
       if (unsafe) {
-        const vc = (S_CLEAR - S_STOP) / v.cross;
+        const vc = (S_CLR - S_STOP) / v.cross;
         if (t <= v.arrival + v.cross) { car.s = S_STOP + vc * (t - v.arrival); car.v = vc; }
         else this._cruise(car, dt);
       } else if (s.state === 'crossing' || (s.state === 'done' && car.phase !== 'exit')) {
         if (!car.cross) {
-          const T = v.cross, D = Math.max(0.05, S_CLEAR - car.s);
+          const T = v.cross, D = Math.max(0.05, S_CLR - car.s);
           const v0 = Math.min(car.v, (2 * D) / T);
           car.cross = { s0: car.s, v0, t0: s.enteredAt, T, a: (2 * (D - v0 * T)) / (T * T) };
         }
@@ -207,17 +220,17 @@ export class Renderer {
       } else if (s.state === 'done') {
         this._cruise(car, dt);
       } else if (s.state === 'holding') {
-        this._follow(car, S_HOLD, dt, 1.0);
+        this._follow(car, S_HLD, dt, 1.0);
       } else if (s.state === 'aborted' && (s.holds.length || this._wasHolding(s))) {
         // stuck inside its first quadrant by the deadlock
-        this._follow(car, S_HOLD, dt, 1.0);
+        this._follow(car, S_HLD, dt, 1.0);
       } else {
         const target = targets.get(v.id) ?? S_STOP;
         this._follow(car, target, dt, VMAX);
       }
       car.acc = dt > 0 ? (car.v - prevV) / dt : car.acc;
       car.braking = car.acc < -0.15 || (car.v < 0.03 && s.state !== 'done');
-      if (car.s > PATH_LEN + 0.3) car.gone = true;
+      if (car.s > pathLen(v.turn) + 0.3) car.gone = true;
     }
 
     // collisions -> bursts
@@ -226,7 +239,7 @@ export class Renderer {
       const a = this.cars.get(ev.vid), b = this.cars.get(ev.others[0]);
       let p = quadCenter(ev.q);
       if (a && b) {
-        const pa = pointAt(ev.vid[0], a.s), pb = pointAt(ev.others[0][0], b.s);
+        const pa = this.pt(ev.vid, a.s), pb = this.pt(ev.others[0], b.s);
         p = { x: (pa.x + pb.x) / 2 * 0.5 + p.x * 0.5, y: (pa.y + pb.y) / 2 * 0.5 + p.y * 0.5 };
       }
       this._burst(p.x, p.y);
@@ -465,7 +478,7 @@ export class Renderer {
     for (const [vid, car] of order) {
       const s = sim.vs.get(vid);
       const d = s.v.dir;
-      const p = pointAt(d, car.s);
+      const p = this.pt(vid, car.s);
       const col = DIR_COLORS[d];
       const waiting = s.state === 'waiting' || s.state === 'holding';
       const waited = waiting && s.arrivedAt != null ? Math.max(0, t - s.arrivedAt) : 0;
@@ -517,6 +530,17 @@ export class Renderer {
       ctx.fillStyle = '#fff6dc';
       ctx.fillRect(CAR_L / 2 - 0.025, -CAR_W * 0.42, 0.02, 0.05);
       ctx.fillRect(CAR_L / 2 - 0.025, CAR_W * 0.42 - 0.05, 0.02, 0.05);
+      // turn indicator: blinks on the turning side until the car has left the box
+      if (s.state !== 'pending' && s.state !== 'done' && !(aborted && !inCycle) && car.s < sClear(s.v.turn)
+          && Math.sin((this.time + s.v.index * 0.37) * 9.4) > 0) {
+        const side = s.v.turn === 'R' ? 1 : -1;   // local +y is the car's right
+        ctx.save();
+        ctx.shadowColor = C.amber; ctx.shadowBlur = 8 * this.dpr * (this.size / 700);
+        ctx.fillStyle = '#ffc04d';
+        ctx.fillRect(CAR_L / 2 - 0.04, side * CAR_W / 2 - 0.02, 0.04, 0.04);
+        ctx.fillRect(-CAR_L / 2, side * CAR_W / 2 - 0.02, 0.04, 0.04);
+        ctx.restore();
+      }
       // tail / brake lights
       const brake = car.braking;
       ctx.save();
@@ -538,7 +562,7 @@ export class Renderer {
     for (const [vid, car] of this.cars) {
       if (car.gone || car.alpha < 0.3) continue;
       const s = sim.vs.get(vid);
-      const p = pointAt(s.v.dir, car.s);
+      const p = this.pt(vid, car.s);
       const x = this.sx(p.x), y = this.sy(p.y) - this.scale * 0.24;
       if (x < -20 || x > this.w + 20 || y < -20 || y > this.h + 20) continue;
       const waiting = (s.state === 'waiting' || s.state === 'holding') && s.arrivedAt != null;
@@ -582,7 +606,7 @@ export class Renderer {
     for (const [a, b] of edges) {
       const ca = this.cars.get(a), cb = this.cars.get(b);
       if (!ca || !cb) continue;
-      const pa = pointAt(a[0], ca.s), pb = pointAt(b[0], cb.s);
+      const pa = this.pt(a, ca.s), pb = this.pt(b, cb.s);
       const dx = pb.x - pa.x, dy = pb.y - pa.y;
       const len = Math.hypot(dx, dy) || 1;
       // curve outward from the centre so a cycle reads as a ring
@@ -658,7 +682,7 @@ export class Renderer {
   carScreenPos(sim, vid) {
     const c = this.cars.get(vid);
     if (!c) return null;
-    const p = pointAt(vid[0], c.s);
+    const p = this.pt(vid, c.s);
     return { x: this.sx(p.x), y: this.sy(p.y) };
   }
 }

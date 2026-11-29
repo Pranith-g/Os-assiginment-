@@ -16,6 +16,9 @@ chain (the classic gridlock situation):
         +---+---+        approach from W uses Q3 -> Q0
             S
 Each quadrant is a binary semaphore (only one vehicle in it at a time).
+With --right-turns P, a share P of the vehicles turns right instead. A right turn
+also crosses two quadrants, but the other way round the chain:
+        N right: Q0 -> Q3    E right: Q1 -> Q0    S right: Q2 -> Q1    W right: Q3 -> Q2
 
 Four modes are simulated with the SAME input, so they can be compared:
   unsafe   - no semaphores at all          -> race condition / collisions
@@ -27,6 +30,7 @@ Run:  python traffic_semaphore.py               (runs all 4 modes + comparison t
       python traffic_semaphore.py --mode signal  (only the main solution, full log)
       python traffic_semaphore.py --runs 5       (repeat each mode, show run-to-run spread)
       python traffic_semaphore.py --json out.json (also save vehicles, results and logs)
+      python traffic_semaphore.py --right-turns 0.25 (about 1 in 4 vehicles turns right)
 Tests: python -m unittest discover tests
 """
 import argparse
@@ -45,7 +49,8 @@ CROSS_DISTANCE_M = 20             # intersection width + vehicle length
 GREEN, YELLOW, ALL_RED = 10, 3, 2  # traffic signal timing (seconds)
 SCALE = 0.025                     # 1 simulated second = 25 ms real time
 
-NEEDS = {"N": (0, 1), "E": (1, 2), "S": (2, 3), "W": (3, 0)}
+NEEDS = {"N": (0, 1), "E": (1, 2), "S": (2, 3), "W": (3, 0)}          # left turn (default)
+RIGHT_NEEDS = {"N": (0, 3), "E": (1, 0), "S": (2, 1), "W": (3, 2)}    # right turn
 PHASE = {"N": "NS", "S": "NS", "E": "EW", "W": "EW"}
 
 
@@ -57,8 +62,15 @@ def jain_index(values):
     return 1.0 if sq == 0 else sum(values) ** 2 / (len(values) * sq)
 
 
-def make_vehicles(seed):
+def needs(v):
+    """The two quadrants vehicle v crosses, in the order it reaches them."""
+    return (RIGHT_NEEDS if v.get("turn") == "R" else NEEDS)[v["dir"]]
+
+
+def make_vehicles(seed, right_turns=0.0):
     rnd = random.Random(seed)
+    # turns come from a separate stream, so arrivals and speeds are the same for any share
+    turn_rnd = random.Random(seed * 7919 + 1)
     vehicles, vid = [], 0
     for d in DIRS:
         t = 0.0                                   # first car of every lane arrives at t=0
@@ -66,7 +78,8 @@ def make_vehicles(seed):
             speed = rnd.uniform(*SPEED_KMPH)
             vehicles.append({"id": f"{d}{vid}", "dir": d, "arrival": round(t, 1),
                              "speed": round(speed, 1),
-                             "cross": round(CROSS_DISTANCE_M / (speed / 3.6), 2)})
+                             "cross": round(CROSS_DISTANCE_M / (speed / 3.6), 2),
+                             "turn": "R" if turn_rnd.random() < right_turns else "L"})
             vid += 1
             t += rnd.uniform(*ARRIVAL_GAP)
     return vehicles
@@ -190,13 +203,14 @@ class Intersection:
 
     # ---------------------------------------------------------- vehicle thread
     def vehicle(self, v):
-        vid, d, need = v["id"], v["dir"], NEEDS[v["dir"]]
+        vid, d, need = v["id"], v["dir"], needs(v)
         self.sleep(v["arrival"])
         if self.abort.is_set():
             return
         arrival = self.now()
         rec = {**v, "wait": None, "status": "aborted"}
-        self.say(f"ARRIVE  {vid} from {d} at {v['speed']} km/h")
+        turn = " turning right" if v["turn"] == "R" else ""
+        self.say(f"ARRIVE  {vid} from {d} at {v['speed']} km/h{turn}")
 
         if self.mode == "unsafe":                          # no synchronisation
             entered = self.now()
@@ -303,18 +317,27 @@ def main():
     ap.add_argument("--runs", type=int, default=1,
                     help="repeat each mode N times; thread scheduling makes some modes vary")
     ap.add_argument("--json", metavar="PATH", help="also write vehicles, results and logs as JSON")
+    ap.add_argument("--right-turns", type=float, default=0.0, metavar="P",
+                    help="share of vehicles that turn right, 0..1 (default 0: all turn left)")
     args = ap.parse_args()
+    if not 0 <= args.right_turns <= 1:
+        ap.error("--right-turns must be between 0 and 1")
     if args.runs < 1:
         ap.error("--runs must be at least 1")
 
-    vehicles = make_vehicles(args.seed)
+    vehicles = make_vehicles(args.seed, args.right_turns)
+    mixed = any(v["turn"] == "R" for v in vehicles)
     print("INPUT")
     print(f"  Vehicles per direction : {VEHICLES_PER_DIR}  (total {len(vehicles)})")
     print(f"  Speeds                 : {SPEED_KMPH[0]}-{SPEED_KMPH[1]} km/h, crossing distance {CROSS_DISTANCE_M} m")
     print(f"  Signal timing          : green {GREEN}s, yellow {YELLOW}s, all-red {ALL_RED}s")
-    print(f"  {'Vehicle':<8}{'Dir':<5}{'Arrival(s)':>11}{'Speed':>8}{'Cross(s)':>10}")
+    if mixed:
+        print(f"  Turns                  : {sum(v['turn'] == 'R' for v in vehicles)} right, "
+              f"{sum(v['turn'] == 'L' for v in vehicles)} left")
+    print(f"  {'Vehicle':<8}{'Dir':<5}{'Arrival(s)':>11}{'Speed':>8}{'Cross(s)':>10}" + ("  Turn" if mixed else ""))
     for v in vehicles:
-        print(f"  {v['id']:<8}{v['dir']:<5}{v['arrival']:>11}{v['speed']:>8}{v['cross']:>10}")
+        print(f"  {v['id']:<8}{v['dir']:<5}{v['arrival']:>11}{v['speed']:>8}{v['cross']:>10}"
+              + (f"  {'right' if v['turn'] == 'R' else 'left'}" if mixed else ""))
 
     modes = ["unsafe", "deadlock", "ordered", "signal"] if args.mode == "all" else [args.mode]
     results, logs, repeats = [], {}, {}

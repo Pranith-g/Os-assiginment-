@@ -1,7 +1,7 @@
 import './styles.css';
 import { makeVehicles } from './engine/vehicles.js';
 import { Simulation, runHeadless } from './engine/sim.js';
-import { MODES, DIRS, PHASE } from './engine/constants.js';
+import { MODES, DIRS, PHASE, MIXED_RIGHT_SHARE, needsOf } from './engine/constants.js';
 import { Renderer, DIR_COLORS } from './render/renderer.js';
 import { EventLog } from './ui/log.js';
 import { CountUp } from './ui/countup.js';
@@ -19,7 +19,9 @@ const state = {
   mode: 'signal', view: 'single', seed: 7, speedIdx: 1, playing: true, teacher: false,
   t: -PRE_ROLL, stepping: null, highlight: null, ended: false,
 };
-let vehicles = makeVehicles(state.seed);
+state.turns = 'left';   // 'left' | 'mixed'
+const newVehicles = () => makeVehicles(state.seed, state.turns === 'mixed' ? MIXED_RIGHT_SHARE : 0);
+let vehicles = newVehicles();
 let results = {};
 let headless = {};   // full runs per mode, for the timeline
 let r3d = null;      // shared 3D renderer (one WebGL context for the page)
@@ -29,7 +31,7 @@ let runs = [];
 function computeResults() {
   headless = Object.fromEntries(MODES.map((m) => [m, runHeadless(m, vehicles)]));
   results = Object.fromEntries(MODES.map((m) => [m, headless[m].summary]));
-  compare.setResults(results, state.seed);
+  compare.setResults(results, state.seed, state.turns === 'mixed');
 }
 
 function makeRun(mode, canvas, compact) {
@@ -162,6 +164,7 @@ function setMode(m, { restart: doRestart = true } = {}) {
 
 async function setView(v) {
   if (v === state.view) return;
+  if (v !== '3d') setExpanded(false);
   if (v === '3d' && !(await ensure3D())) return;
   state.view = v;
   restart();
@@ -176,6 +179,7 @@ async function ensure3D() {
   try {
     const { Renderer3D } = await import('./render/renderer3d.js');
     r3d = new Renderer3D($('canvas-3d'), $('labels-3d'), { reducedMotion: reducedMotion.matches });
+    r3d.intro();
     loading.hidden = true;
     return true;
   } catch (err) {
@@ -189,10 +193,86 @@ async function ensure3D() {
 
 function setPlaying(p) {
   state.playing = p;
-  const b = $('btn-play');
-  b.classList.toggle('paused', !p);
-  b.setAttribute('aria-label', p ? 'Pause' : 'Play');
+  for (const b of [$('btn-play'), $('xhud-play')]) {
+    b.classList.toggle('paused', !p);
+    b.setAttribute('aria-label', p ? 'Pause' : 'Play');
+  }
 }
+
+// ------------------------------------------------------------------ turns (left only / mixed)
+function setTurnsUI(t) {
+  state.turns = t;
+  document.querySelectorAll('[data-turns]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.turns === t)));
+}
+function setTurns(t) {
+  if (t === state.turns) return;
+  setTurnsUI(t);
+  vehicles = newVehicles();
+  computeResults();
+  restart();
+}
+
+// ------------------------------------------------------------------ 3D full-screen view
+// Clicking or dragging the 3D scene grows it to fill the window. Clicking empty space,
+// Esc, the close button or 10 s without any input shrinks it back into the page.
+let expanded = false, lastActivity = 0, placeholder = null;
+const IDLE_MS = 10000;
+function setExpanded(on) {
+  if (on === expanded || (on && state.view !== '3d')) return;
+  const wrap = $('single-wrap');
+  const animate = !reducedMotion.matches;
+  expanded = on;
+  document.body.classList.toggle('x3d', on);
+  if (on) {
+    lastActivity = performance.now();
+    const r = wrap.getBoundingClientRect();
+    placeholder = document.createElement('div');
+    placeholder.className = 'canvas-wrap x-placeholder';
+    placeholder.style.height = `${r.height}px`;
+    wrap.before(placeholder);
+    Object.assign(wrap.style, { top: `${r.top}px`, left: `${r.left}px`, width: `${r.width}px`, height: `${r.height}px` });
+    wrap.classList.add('expanded');
+    void wrap.offsetWidth;
+    wrap.classList.add('x-anim');
+    Object.assign(wrap.style, { top: '0px', left: '0px', width: '100vw', height: '100vh' });
+    if (!animate) wrap.classList.remove('x-anim');
+    $('xhud').setAttribute('aria-hidden', 'false');
+    updateHud(focused().sim);
+  } else {
+    const r = placeholder.getBoundingClientRect();
+    Object.assign(wrap.style, { top: `${r.top}px`, left: `${r.left}px`, width: `${r.width}px`, height: `${r.height}px` });
+    $('xhud').setAttribute('aria-hidden', 'true');
+    $('car-tip').hidden = true;
+    const done = () => {
+      wrap.classList.remove('expanded', 'x-anim', 'x-out');
+      wrap.removeAttribute('style');
+      placeholder?.remove(); placeholder = null;
+    };
+    if (animate) { wrap.classList.add('x-out'); setTimeout(done, 520); } else done();
+  }
+}
+setInterval(() => { if (expanded && performance.now() - lastActivity > IDLE_MS) setExpanded(false); }, 500);
+
+const DIR_NAMES = { N: 'north', E: 'east', S: 'south', W: 'west' };
+const STATE_TEXT = { pending: 'on its way', waiting: 'waiting at the stop line', holding: 'holding its first quadrant', crossing: 'crossing', done: 'crossed', aborted: 'stuck' };
+function carTip(vid, x, y) {
+  const tip = $('car-tip');
+  const sim = focused().sim;
+  const s = sim.vs.get(vid);
+  if (!vid || !s) { tip.hidden = true; return; }
+  const [q1, q2] = needsOf(s.v);
+  const waited = s.wait != null ? `waited ${s.wait.toFixed(1)} s`
+    : s.arrivedAt != null && (s.state === 'waiting' || s.state === 'holding') ? `waiting ${Math.max(0, state.t - s.arrivedAt).toFixed(0)} s` : '';
+  const stuck = sim.deadlockChain?.includes(vid) ? 'stuck in the deadlock' : STATE_TEXT[s.state];
+  tip.innerHTML = `<b style="color:${DIR_COLORS[s.v.dir]}">${vid}</b> from the ${DIR_NAMES[s.v.dir]}, turning ${s.v.turn === 'R' ? 'right' : 'left'}<br>
+    <span>${stuck}${waited ? ' · ' + waited : ''}</span><br><span class="dim">needs Q${q1} → Q${q2} · ${s.v.speed.toFixed(1)} km/h</span>${s.holds.length ? `<br><span class="amber">holds ${s.holds.map((q) => 'Q' + q).join(', ')}</span>` : ''}
+    <span class="tip-hint">Click to ride along</span>`;
+  tip.hidden = false;
+  const wr = $('single-wrap').getBoundingClientRect();
+  const tw = tip.offsetWidth, th = tip.offsetHeight;
+  tip.style.transform = `translate(${Math.min(wr.width - tw - 8, Math.max(8, x - wr.left + 14))}px, ${Math.min(wr.height - th - 8, Math.max(8, y - wr.top + 14))}px)`;
+}
+
 
 function setSpeed(i) {
   state.speedIdx = i;
@@ -305,6 +385,11 @@ function updateSemTable(sim) {
 
 function updateHud(sim) {
   $('hud-clock').textContent = `t = ${Math.max(0, state.t).toFixed(1)} s`;
+  if (expanded) {
+    $('xhud-mode').textContent = MODE_NAMES[state.mode]; $('xhud-mode').dataset.mode = state.mode;
+    $('xhud-clock').textContent = $('hud-clock').textContent;
+    requestAnimationFrame(() => { const h = $('hud-phase').innerHTML; if ($('xhud-phase').innerHTML !== h) $('xhud-phase').innerHTML = h; });
+  }
   const el = $('hud-phase');
   let html;
   if (sim.mode === 'signal' && sim.done) {
@@ -520,7 +605,7 @@ $('seed').addEventListener('change', (e) => {
   v = Math.min(999999, v);
   e.target.value = String(v);
   state.seed = v;
-  vehicles = makeVehicles(v);
+  vehicles = newVehicles();
   computeResults();
   restart();
 });
@@ -532,6 +617,40 @@ $('btn-drawer-close').addEventListener('click', () => openDrawer(false));
 $('scrim').addEventListener('click', () => openDrawer(false));
 $('btn-compare').addEventListener('click', () => { $('compare').scrollIntoView({ behavior: reducedMotion.matches ? 'auto' : 'smooth' }); compare.play(); });
 $('btn-replay-compare').addEventListener('click', () => compare.play());
+document.querySelectorAll('[data-turns]').forEach((b) => b.addEventListener('click', () => setTurns(b.dataset.turns)));
+
+// 3D canvas: hover a car for its card, click a car to ride along, click empty space to
+// toggle full screen, drag to orbit (and grow to full screen when the drag ends).
+{
+  const cv = $('canvas-3d');
+  let down = null;
+  const syncCamButtons = (cam) => $('cam-presets').querySelectorAll('[data-cam]:not([data-cam="spin"])').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.cam === cam)));
+  cv.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; lastActivity = performance.now(); $('car-tip').hidden = true; });
+  cv.addEventListener('pointermove', (e) => {
+    lastActivity = performance.now();
+    if (!r3d || down) return;
+    const vid = r3d.pick(e.clientX, e.clientY);
+    r3d.hovered = vid;
+    cv.style.cursor = vid ? 'pointer' : '';
+    carTip(vid, e.clientX, e.clientY);
+  });
+  cv.addEventListener('pointerleave', () => { if (r3d) r3d.hovered = null; $('car-tip').hidden = true; });
+  cv.addEventListener('wheel', () => { lastActivity = performance.now(); }, { passive: true });
+  window.addEventListener('pointerup', (e) => {
+    if (!down || !r3d) { down = null; return; }
+    const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+    down = null;
+    if (e.target !== cv && moved < 6) return;
+    if (moved >= 6) { setExpanded(true); return; }          // finished an orbit drag
+    const vid = r3d.pick(e.clientX, e.clientY);
+    if (vid) { r3d.setCamera('follow', { vid }); syncCamButtons('follow'); setExpanded(true); return; }
+    setExpanded(!expanded);
+  });
+  $('xhud-close').addEventListener('click', () => setExpanded(false));
+  $('xhud-play').addEventListener('click', () => { lastActivity = performance.now(); $('btn-play').click(); });
+  for (const ev of ['pointermove', 'keydown']) document.addEventListener(ev, () => { if (expanded) lastActivity = performance.now(); });
+}
+
 $('cam-presets').addEventListener('click', (e) => {
   const b = e.target.closest('[data-cam]');
   if (!b || !r3d) return;
@@ -545,6 +664,7 @@ window.addEventListener('resize', positionGlider);
 document.addEventListener('keydown', (e) => {
   if (e.target.closest('input, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key.toLowerCase();
+  if (e.key === 'Escape' && expanded) { setExpanded(false); return; }
   if (e.key === 'Escape') { if ($('drawer').classList.contains('open')) openDrawer(false); else if (teacherOpen) { hideTeacher(); setPlaying(true); } return; }
   if (e.target.closest('button, [role=button], .term') && (e.key === ' ' || e.key === 'Enter')) return;
   if (e.key === ' ') { e.preventDefault(); $('btn-play').click(); }
@@ -564,7 +684,9 @@ window.addEventListener('resize', () => { timeline.dirty = true; });
 const params = new URLSearchParams(location.search);
 if (MODES.includes(params.get('mode'))) state.mode = params.get('mode');
 if (params.get('view') === 'grid') state.view = 'grid';
-if (params.has('seed')) { state.seed = Math.max(0, Math.trunc(Number(params.get('seed')) || 7)); $('seed').value = String(state.seed); vehicles = makeVehicles(state.seed); }
+if (params.has('seed')) { state.seed = Math.max(0, Math.trunc(Number(params.get('seed')) || 7)); $('seed').value = String(state.seed); }
+if (params.get('turns') === 'mixed') setTurnsUI('mixed');
+vehicles = newVehicles();
 if (params.has('speed')) { const i = SPEEDS.indexOf(Number(params.get('speed'))); if (i >= 0) state.speedIdx = i; }
 if (params.get('teacher') === '1') setTeacher(true);
 
@@ -576,7 +698,7 @@ restart();
 if (params.has('t')) { const target = Number(params.get('t')); while (state.t < target) { state.t = Math.min(target, state.t + 0.05); for (const r of runs) { if (state.t >= 0) r.sim.advanceTo(state.t); r.renderer.update(r.sim, state.t, 0.05); } } }
 if (params.get('paused') === '1') setPlaying(false);
 document.fonts?.ready.then(positionGlider);
-window.__junction = { state, get runs() { return runs; } }; // debugging / automated checks
+window.__junction = { state, get runs() { return runs; }, get expanded() { return expanded; } }; // debugging / automated checks
 requestAnimationFrame(frame);
 
 export { PHASE };

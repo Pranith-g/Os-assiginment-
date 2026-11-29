@@ -28,9 +28,31 @@ class VehicleInput(unittest.TestCase):
     def test_matches_browser_port(self):
         # values produced by ui/src/engine/vehicles.js for seed 7 (Python-compatible RNG)
         vs = {v["id"]: v for v in ts.make_vehicles(7)}
-        self.assertEqual(vs["N0"], {"id": "N0", "dir": "N", "arrival": 0.0, "speed": 26.5, "cross": 2.72})
-        self.assertEqual(vs["E6"], {"id": "E6", "dir": "E", "arrival": 0.0, "speed": 28.5, "cross": 2.53})
-        self.assertEqual(vs["W21"], {"id": "W21", "dir": "W", "arrival": 9.8, "speed": 35.9, "cross": 2.01})
+        self.assertEqual(vs["N0"], {"id": "N0", "dir": "N", "arrival": 0.0, "speed": 26.5, "cross": 2.72, "turn": "L"})
+        self.assertEqual(vs["E6"], {"id": "E6", "dir": "E", "arrival": 0.0, "speed": 28.5, "cross": 2.53, "turn": "L"})
+        self.assertEqual(vs["W21"], {"id": "W21", "dir": "W", "arrival": 9.8, "speed": 35.9, "cross": 2.01, "turn": "L"})
+
+
+class RightTurns(unittest.TestCase):
+    def test_default_is_all_left(self):
+        self.assertTrue(all(v["turn"] == "L" for v in ts.make_vehicles(7)))
+
+    def test_mix_keeps_arrivals_and_speeds(self):
+        plain, mixed = ts.make_vehicles(7), ts.make_vehicles(7, 0.25)
+        strip = lambda vs: [{k: x for k, x in v.items() if k != "turn"} for v in vs]
+        self.assertEqual(strip(plain), strip(mixed))
+        self.assertTrue(any(v["turn"] == "R" for v in mixed))
+
+    def test_right_turn_path(self):
+        self.assertEqual(ts.needs({"dir": "N", "turn": "R"}), (0, 3))
+        self.assertEqual(ts.needs({"dir": "N", "turn": "L"}), (0, 1))
+
+    def test_mixed_safe_modes(self):
+        vs = ts.make_vehicles(7, 0.25)
+        for m in ("ordered", "signal"):
+            with self.subTest(mode=m):
+                r = ts.Intersection(m, [dict(v) for v in vs]).run()
+                self.assertEqual((r["crossed"], r["collisions"], r["deadlock"]), (len(vs), 0, False))
 
 
 class Fairness(unittest.TestCase):

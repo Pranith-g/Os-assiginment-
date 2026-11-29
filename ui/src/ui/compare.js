@@ -17,10 +17,10 @@ export class Compare {
   constructor(gridEl, perdirEl, tableEl, subEl) {
     this.gridEl = gridEl; this.perdirEl = perdirEl; this.tableEl = tableEl; this.subEl = subEl;
   }
-  setResults(results, seed) {
+  setResults(results, seed, mixed = false) {
     this.results = results;
     const rs = MODES.map((m) => results[m]);
-    this.subEl.textContent = `Seed ${seed}, ${rs[0].total} vehicles. Each mode is run to completion by the same engine that drives the animation.`;
+    this.subEl.textContent = `Seed ${seed}, ${rs[0].total} vehicles${mixed ? ', mixed left and right turns' : ''}. Each mode is run to completion by the same engine that drives the animation.`;
     this.gridEl.innerHTML = '';
     for (const M of METRICS) {
       const card = document.createElement('div');

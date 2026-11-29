@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Renderer, DIR_COLORS } from './renderer.js';
-import { H, CAR_L, CAR_W, QUADS, pointAt, quadCenter, lightPose, rotate } from './geometry.js';
+import { H, CAR_L, CAR_W, QUADS, S_CLEAR, pointAt, quadCenter, lightPose, rotate } from './geometry.js';
 import { DIRS } from '../engine/constants.js';
 
 const C = { cyan: 0x38e1ff, amber: 0xffb547, red: 0xff4d6d, green: 0x3cf2a0, hl: 0xf2f5ff, dim: 0x8b97b3 };
@@ -16,6 +16,8 @@ const K = { N: 0, E: 1, S: 2, W: 3 };
 const WALL_H = 0.42;
 const LONG_WAIT = 20;
 const FAR = 13;
+const S_TURN_END = S_CLEAR;   // indicator stays on until the car has left the box
+const inCycleOf = (sim, vid) => !!(sim.deadlockChain && sim.deadlockChain.includes(vid));
 
 const CAMS = {
   iso: { pos: [3.0, 3.7, 3.9], target: [0, 0, 0] },
@@ -32,6 +34,19 @@ function glowTexture() {
   const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
   grd.addColorStop(0, 'rgba(255,255,255,1)'); grd.addColorStop(0.25, 'rgba(255,255,255,0.55)'); grd.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function beamTexture() {
+  // soft cone that fades with distance, for headlight beams on the road
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 64;
+  const g = c.getContext('2d');
+  const grd = g.createLinearGradient(0, 0, 128, 0);
+  grd.addColorStop(0, 'rgba(255,255,255,0.9)'); grd.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grd;
+  g.beginPath(); g.moveTo(0, 26); g.lineTo(128, 0); g.lineTo(128, 64); g.lineTo(0, 38); g.closePath(); g.fill();
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
@@ -58,6 +73,13 @@ export class Renderer3D {
     this.controls.maxPolarAngle = Math.PI / 2 - 0.04;
     this.controls.autoRotateSpeed = 0.8;
     this.glowTex = glowTexture();
+    this.beamTex = beamTexture();
+    this.wheelGeo = new THREE.CylinderGeometry(0.036, 0.036, 0.03, 14); this.wheelGeo.rotateX(Math.PI / 2);
+    this.hubGeo = new THREE.CylinderGeometry(0.016, 0.016, 0.006, 8); this.hubGeo.rotateX(Math.PI / 2);
+    this.wheelMat = this._mat(0x0a0c12, { roughness: 0.9 });
+    this.hubMat = this._mat(0x9aa6c2, { metalness: 0.8, roughness: 0.3 });
+    this.beamGeo = new THREE.PlaneGeometry(0.62, 0.34);
+    this.follow = null;   // vid the Follow camera is riding behind
     this._buildStatic();
     this.setCamera('iso');
     this.reset();
@@ -79,6 +101,8 @@ export class Renderer3D {
 
   setCamera(name) {
     if (name === 'spin') { this.controls.autoRotate = !this.controls.autoRotate; return this.controls.autoRotate; }
+    if (name === 'follow') { this.followOn = true; this.follow = null; this.controls.enabled = false; return true; }
+    this.followOn = false; this.follow = null; this.controls.enabled = true;
     const c = CAMS[name];
     this.camera.position.set(...c.pos);
     this.controls.target.set(...c.target);
@@ -200,6 +224,28 @@ export class Renderer3D {
     const crit = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(2 * H + 0.04, 0.6, 2 * H + 0.04)), new THREE.LineBasicMaterial({ color: C.hl, transparent: true, opacity: 0 }));
     crit.position.y = 0.3; S.add(crit); this.critical = crit;
 
+    // street lamps along the sidewalks, with a warm pool of light on the road
+    const lampPole = this._mat(0x1b2438, { metalness: 0.5, roughness: 0.5 });
+    const poolMat = new THREE.MeshBasicMaterial({ color: 0xffd28a, map: this.glowTex, transparent: true, opacity: 0.16, depthWrite: false, blending: THREE.AdditiveBlending });
+    this.lampGlows = [];
+    for (const d of DIRS) {
+      for (const dist of [2.2, 3.9, 5.6]) {
+        for (const side of [-1, 1]) {
+          const [x, z] = rotate(side * (H + 0.16), -dist, K[d]);
+          const [ax, az] = rotate(-side * 0.22, 0, K[d]);
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.016, 0.7, 8), lampPole);
+          post.position.set(x, 0.35, z); post.castShadow = true; S.add(post);
+          const arm = new THREE.Mesh(new THREE.BoxGeometry(Math.abs(ax) + 0.01, 0.012, Math.abs(az) + 0.01), lampPole);
+          arm.position.set(x + ax / 2, 0.7, z + az / 2); S.add(arm);
+          const bulb = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTex, color: 0xffd28a, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }));
+          bulb.position.set(x + ax, 0.68, z + az); bulb.scale.set(0.22, 0.22, 1); S.add(bulb);
+          this.lampGlows.push(bulb);
+          const pool = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 1.0), poolMat);
+          pool.rotation.x = -Math.PI / 2; pool.position.set(x + ax * 1.6, 0.007, z + az * 1.6); S.add(pool);
+        }
+      }
+    }
+
     // traffic lights
     this.lights = {};
     const pole = this._mat(0x202a42, { metalness: 0.6, roughness: 0.4 });
@@ -233,31 +279,50 @@ export class Renderer3D {
   _makeCar(vid) {
     const color = new THREE.Color(DIR_COLORS[vid[0]]);
     const g = new THREE.Group();
+    const shell = new THREE.Group();     // pitches forward when braking, back when accelerating
+    g.add(shell);
     const body = new THREE.MeshStandardMaterial({ color, roughness: 0.45, metalness: 0.25, transparent: true });
     const glass = new THREE.MeshStandardMaterial({ color: 0x0b1020, roughness: 0.2, metalness: 0.6, transparent: true });
     const lower = new THREE.Mesh(new THREE.BoxGeometry(CAR_L, 0.085, CAR_W), body);
-    lower.position.y = 0.065; lower.castShadow = true; g.add(lower);
+    lower.position.y = 0.072; lower.castShadow = true; shell.add(lower);
     const cabin = new THREE.Mesh(new THREE.BoxGeometry(CAR_L * 0.55, 0.07, CAR_W * 0.86), glass);
-    cabin.position.set(-0.02, 0.14, 0); cabin.castShadow = true; g.add(cabin);
+    cabin.position.set(-0.02, 0.147, 0); cabin.castShadow = true; shell.add(cabin);
     const roof = new THREE.Mesh(new THREE.BoxGeometry(CAR_L * 0.45, 0.012, CAR_W * 0.78), body);
-    roof.position.set(-0.02, 0.18, 0); g.add(roof);
+    roof.position.set(-0.02, 0.187, 0); shell.add(roof);
     const brake = new THREE.MeshStandardMaterial({ color: 0x330000, emissive: C.red, emissiveIntensity: 0.2 });
     const head = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff3d6, emissiveIntensity: 0.6 });
     for (const z of [-CAR_W * 0.32, CAR_W * 0.32]) {
-      const b = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.025, 0.05), brake); b.position.set(-CAR_L / 2 - 0.004, 0.08, z); g.add(b);
-      const h = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.022, 0.045), head); h.position.set(CAR_L / 2 + 0.004, 0.075, z); g.add(h);
+      const b = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.025, 0.05), brake); b.position.set(-CAR_L / 2 - 0.004, 0.087, z); shell.add(b);
+      const h = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.022, 0.045), head); h.position.set(CAR_L / 2 + 0.004, 0.082, z); shell.add(h);
     }
+    // wheels (spin with distance travelled)
+    const wheels = [];
+    for (const x of [-CAR_L * 0.3, CAR_L * 0.3]) for (const z of [-CAR_W / 2, CAR_W / 2]) {
+      const w = new THREE.Mesh(this.wheelGeo, this.wheelMat);
+      w.position.set(x, 0.036, z); g.add(w); wheels.push(w);
+      const hub = new THREE.Mesh(this.hubGeo, this.hubMat); hub.position.z = z > 0 ? 0.012 : -0.012; w.add(hub);
+    }
+    // left indicators (every path is a left turn): front and rear, on the car's left (-z)
+    const blink = new THREE.MeshStandardMaterial({ color: 0x332200, emissive: C.amber, emissiveIntensity: 0 });
+    for (const x of [CAR_L / 2 + 0.002, -CAR_L / 2 - 0.002]) {
+      const ind = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.018, 0.022), blink);
+      ind.position.set(x, 0.087, -CAR_W / 2 + 0.012); shell.add(ind);
+    }
+    // headlight beam on the road
+    const beamMat = new THREE.MeshBasicMaterial({ color: 0xfff1c9, map: this.beamTex, transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending });
+    const beam = new THREE.Mesh(this.beamGeo, beamMat);
+    beam.rotation.x = -Math.PI / 2; beam.position.set(CAR_L / 2 + 0.33, 0.012, 0); g.add(beam);
     const haloMat = new THREE.MeshBasicMaterial({ color: C.amber, transparent: true, opacity: 0, depthWrite: false });
     const halo = new THREE.Mesh(new THREE.RingGeometry(0.25, 0.31, 32), haloMat);
     halo.rotation.x = -Math.PI / 2; halo.position.y = 0.01; g.add(halo);
     this.scene.add(g);
-    return { g, body, glass, brake, halo, haloMat };
+    return { g, shell, body, glass, brake, halo, haloMat, wheels, blink, beamMat, lastS: null, pitch: 0, phase: Math.random() * 6 };
   }
 
   _disposeCar(m) {
     this.scene.remove(m.g);
     m.g.traverse((o) => { o.geometry?.dispose(); });
-    for (const k of ['body', 'glass', 'brake', 'haloMat']) m[k].dispose();
+    for (const k of ['body', 'glass', 'brake', 'haloMat', 'blink', 'beamMat']) m[k].dispose();
   }
 
   _carPos(vid, y = 0) {
@@ -319,6 +384,32 @@ export class Renderer3D {
       this.scene.add(tube, head);
       this.arrows.push(tube, head);
     }
+  }
+
+  // ------------------------------------------------------------------ follow camera
+  _followCam(sim) {
+    const kin = this.kin;
+    const alive = (vid) => { const c = kin.cars.get(vid); const st = sim.vs.get(vid)?.state; return c && !c.gone && c.s < S_TURN_END + 1.2 && !(st === 'aborted' && !inCycleOf(sim, vid)); };
+    if (!this.follow || !alive(this.follow)) {
+      // next car to go: one already crossing, else the longest-waiting car at a stop line
+      const cands = [...sim.vs.values()].filter((s) => alive(s.v.id) && s.state !== 'pending' && s.state !== 'done');
+      const rank = (s) => (s.state === 'crossing' ? 0 : s.state === 'holding' ? 1 : 2) * 1000 + (s.arrivedAt ?? 999);
+      cands.sort((a, b) => rank(a) - rank(b));
+      this.follow = cands[0]?.v.id ?? null;
+      if (!this.follow) { this.camera.lookAt(0, 0, 0); return; }
+    }
+    const c = kin.cars.get(this.follow);
+    const p = pointAt(this.follow[0], c.s), ahead = pointAt(this.follow[0], c.s + 1.3);
+    const fx = Math.cos(p.a), fz = Math.sin(p.a);
+    // over the right shoulder (above the median), so the queued car behind never blocks the view
+    const want = new THREE.Vector3(p.x - fx * 0.95 - fz * 0.42, 0.74, p.y - fz * 0.95 + fx * 0.42);
+    const k = this.reducedMotion ? 1 : 0.08;
+    this.camera.position.lerp(want, k);
+    this._look = (this._look || new THREE.Vector3(ahead.x, 0.1, ahead.y)).lerp(new THREE.Vector3(ahead.x, 0.1, ahead.y), k * 1.5);
+    this.camera.lookAt(this._look);
+    const el = this.labels.get(this.follow);
+    if (el) el.classList.add('followed');
+    for (const [vid, e] of this.labels) if (vid !== this.follow) e.classList.remove('followed');
   }
 
   // ------------------------------------------------------------------ labels
@@ -401,10 +492,21 @@ export class Renderer3D {
       if (!m) { m = this._makeCar(vid); this.carMeshes.set(vid, m); }
       const s = sim.vs.get(vid);
       const p = pointAt(vid[0], car.s);
+      const inCycle = inCycleOf(sim, vid);
       m.g.position.set(p.x, 0, p.y);
       m.g.rotation.y = -p.a;
+      // wheels roll with the distance driven; body pitches with acceleration
+      if (m.lastS != null) { const ds = car.s - m.lastS; for (const w of m.wheels) w.rotation.z -= ds / 0.036; }
+      m.lastS = car.s;
+      const targetPitch = this.reducedMotion ? 0 : Math.max(-0.07, Math.min(0.05, (car.acc || 0) * 0.025));
+      m.pitch += (targetPitch - m.pitch) * 0.15;
+      m.shell.rotation.z = m.pitch;
+      m.shell.position.y = car.v > 0.05 && !this.reducedMotion ? Math.sin(this.time * 22 + m.phase) * 0.0025 : 0;
+      // left indicator blinks (about 1.5 Hz) until the car is through its turn
+      const turning = s.state !== 'pending' && car.s < S_TURN_END && !(s.state === 'aborted' && !inCycleOf(sim, vid));
+      m.blink.emissiveIntensity = turning && Math.sin((this.time + m.phase) * 9.4) > 0 ? 2.6 : 0;
+      m.beamMat.opacity = 0.3 * car.alpha;
       const aborted = s.state === 'aborted' && s.arrivedAt != null;
-      const inCycle = sim.deadlockChain && sim.deadlockChain.includes(vid);
       const op = car.alpha * (aborted && !inCycle ? 0.4 : 1);
       m.body.opacity = op; m.glass.opacity = op;
       m.body.transparent = m.glass.transparent = op < 0.999;
@@ -440,7 +542,7 @@ export class Renderer3D {
     for (const [b, f] of this.flashes) if (!live.has(b)) { this.scene.remove(f); f.material.dispose(); this.flashes.delete(b); }
 
     this._drawArrows(sim, pulse);
-    this.controls.update();
+    if (this.followOn) this._followCam(sim); else this.controls.update();
     this.gl.render(this.scene, this.camera);
   }
 }

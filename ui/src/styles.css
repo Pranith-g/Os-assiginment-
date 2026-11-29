@@ -502,3 +502,4 @@ output { font: 600 13px/1 var(--f-mono); min-width: 34px; color: var(--cyan); }
 .loading-3d { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-dim); font: 600 13px var(--f-mono); }
 .single-3d #main-canvas { visibility: hidden; }
 .tl-legend[data-mode="unsafe"] span:first-child, .tl-legend[data-mode="unsafe"] span:nth-child(2) { display: none; }
+.lbl3.followed { background: var(--cyan); color: #05070d !important; }

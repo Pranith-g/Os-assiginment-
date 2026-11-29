@@ -4,11 +4,13 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "predev": "node scripts/ensure-deps.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/ensure-deps.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "verify": "node scripts/verify.mjs",
-    "build:single": "vite build --mode single && node scripts/single-file.mjs"
+    "build:single": "node scripts/ensure-deps.mjs && vite build --mode single && node scripts/single-file.mjs"
   },
   "devDependencies": {
     "vite": "^6.3.5"

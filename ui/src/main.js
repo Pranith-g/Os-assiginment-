@@ -82,6 +82,7 @@ function restart() {
   hideTeacher();
   buildRuns();
   log.reset();
+  buildRoster();
   lastCollisionShown = 0;
   $('banner').classList.remove('show'); $('banner').hidden = true;
   $('done-toast').hidden = true;
@@ -334,6 +335,7 @@ function updatePanels(force = false) {
   }
   log.sync(sim.log);
   updateSemTable(sim);
+  updateRoster(sim);
   updateHud(sim);
   // progress
   const end = results[state.mode]?.time || 60;
@@ -352,6 +354,53 @@ function updatePanels(force = false) {
     if (r.sim.done && !r.sim.deadlockChain) { txt = r.sim.collisions ? `done · ${r.sim.collisions} hits` : 'all crossed'; cls = r.sim.collisions ? 'bad' : 'ok'; }
     status.textContent = txt; status.className = `mini-status ${cls}`;
     r.el.classList.toggle('alarm', !!r.sim.deadlockChain);
+  }
+}
+
+// ------------------------------------------------------------------ vehicle roster
+const ARROW = { L: '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M9 11V6.5a2 2 0 0 0-2-2H3m0 0 2.2-2.2M3 4.5l2.2 2.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  R: '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 11V6.5a2 2 0 0 1 2-2h4m0 0L6.8 2.3M9 4.5 6.8 6.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>' };
+let rosterEls = new Map();
+function buildRoster() {
+  const box = $('roster');
+  box.innerHTML = '';
+  rosterEls = new Map();
+  for (const d of DIRS) {
+    const row = document.createElement('div');
+    row.className = 'ro-row'; row.setAttribute('role', 'listitem');
+    row.innerHTML = `<span class="ro-dir" style="color:${DIR_COLORS[d]}">${d}</span><div class="ro-cars"></div>`;
+    const cars = row.querySelector('.ro-cars');
+    for (const v of vehicles.filter((x) => x.dir === d)) {
+      const el = document.createElement('button');
+      el.type = 'button'; el.className = 'ro-car pending';
+      el.style.setProperty('--dc', DIR_COLORS[d]);
+      el.innerHTML = `<span class="ro-id">${v.id}</span><span class="ro-turn" title="turns ${v.turn === 'R' ? 'right' : 'left'}">${ARROW[v.turn || 'L']}</span><span class="ro-v"></span>`;
+      el.addEventListener('click', () => { if (state.view === '3d' && r3d) { r3d.setCamera('follow', { vid: v.id }); setExpanded(true); } });
+      el.addEventListener('mouseenter', () => { if (r3d && state.view === '3d') r3d.hovered = v.id; });
+      el.addEventListener('mouseleave', () => { if (r3d) r3d.hovered = null; });
+      cars.appendChild(el);
+      rosterEls.set(v.id, { el, val: el.querySelector('.ro-v'), cls: '', txt: '' });
+    }
+    box.appendChild(row);
+  }
+  $('roster-sub').textContent = state.turns === 'mixed'
+    ? 'Every car, by approach, with its turn (mixed left and right) and what it is doing now.'
+    : 'Every car, by approach, with its turn and what it is doing now. Switch Turns to Mixed for right turns.';
+}
+function updateRoster(sim) {
+  for (const s of sim.vs.values()) {
+    const r = rosterEls.get(s.v.id);
+    if (!r) continue;
+    let cls = s.state, txt = '';
+    const stuck = sim.deadlockChain?.includes(s.v.id);
+    if (stuck) { cls = 'stuck'; txt = 'stuck'; }
+    else if (s.state === 'aborted') { cls = 'pending'; txt = '–'; }
+    else if (s.state === 'waiting' || s.state === 'holding') txt = `${Math.max(0, state.t - s.arrivedAt).toFixed(0)}s`;
+    else if (s.state === 'crossing') txt = 'go';
+    else if (s.state === 'done') txt = `${s.wait.toFixed(1)}s`;
+    else txt = `${s.v.arrival.toFixed(0)}s`;
+    if (cls !== r.cls) { r.el.className = `ro-car ${cls}`; r.cls = cls; r.el.title = `${s.v.id}: ${STATE_TEXT[s.state] || cls}`; }
+    if (txt !== r.txt) { r.val.textContent = txt; r.txt = txt; }
   }
 }
 

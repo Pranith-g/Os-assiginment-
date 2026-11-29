@@ -149,7 +149,7 @@ h1 { margin: 0; font: 800 clamp(28px, 3.4vw, 44px)/1.05 var(--f-display); letter
 /* ---------- layout ---------- */
 .layout {
   max-width: 1480px; margin: 0 auto; padding: 0 28px;
-  display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 20px; align-items: start;
+  display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: var(--s4); align-items: stretch;
 }
 .card {
   position: relative; background: var(--glass); border: 1px solid var(--stroke); border-radius: var(--r-card);
@@ -298,7 +298,7 @@ output { font: 600 13px/1 var(--f-mono); min-width: 34px; color: var(--cyan); }
 .semtable tr.sep td { border-top: 1px solid var(--stroke-2); }
 .kernel.hl, .metrics.hl { border-color: var(--hl); box-shadow: 0 0 0 1px var(--hl); }
 
-.logcard { display: flex; flex-direction: column; }
+.logcard { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 .filters { display: flex; flex-wrap: wrap; gap: var(--s2); margin-bottom: var(--s3); }
 .fchip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px; border-radius: 8px; font: 600 10.5px/1 var(--f-mono); letter-spacing: .04em; border: 1px solid var(--stroke-2); background: rgba(5, 8, 15, .5); color: var(--text-dim); cursor: pointer; transition: opacity .2s, background .2s, border-color .2s; }
 .fchip i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
@@ -307,7 +307,7 @@ output { font: 600 13px/1 var(--f-mono); min-width: 34px; color: var(--cyan); }
 .fchip[aria-pressed="true"] { border-color: color-mix(in srgb, var(--c) 45%, transparent); }
 .fchip .n { color: var(--text-faint); font-weight: 500; }
 .terminal {
-  height: 340px; overflow-y: auto; padding: 10px 12px; border-radius: 12px;
+  flex: 1 1 0; min-height: 240px; overflow-y: auto; padding: 10px 12px; border-radius: 12px;
   background: #03050a; border: 1px solid var(--stroke); font: 400 11.5px/1.65 var(--f-mono);
   scrollbar-width: thin; scrollbar-color: rgba(148, 180, 255, .2) transparent;
 }
@@ -425,6 +425,7 @@ output { font: 600 13px/1 var(--f-mono); min-width: 34px; color: var(--cyan); }
   .layout { grid-template-columns: 1fr; }
   .side-col { display: grid; grid-template-columns: 1fr 1fr; }
   .logcard { grid-column: span 2; }
+  .terminal { flex: none; height: 320px; min-height: 0; }
   .canvas-wrap { height: auto; aspect-ratio: 4 / 3.4; max-height: 80vh; }
   .modebar { flex-direction: column; align-items: stretch; }
   .modes { max-width: none; }
@@ -537,3 +538,45 @@ body.x3d::after { content: ""; position: fixed; inset: 0; z-index: 55; backgroun
 .car-tip .amber { color: var(--amber); }
 .car-tip .tip-hint { display: block; margin-top: 4px; font: 600 10.5px var(--f-mono); color: var(--cyan); letter-spacing: .04em; }
 @media (max-width: 720px) { .xhint { display: none; } .turns { flex-basis: 100%; } }
+
+/* ---------- vehicle roster ---------- */
+/* grows to fill the left column, so both columns end on the same line */
+.roster-card { padding: var(--s4); flex: 1 1 auto; display: flex; flex-direction: column; }
+.roster-card .card-head { align-items: flex-start; gap: var(--s4); flex-wrap: wrap; }
+.ro-legend { display: flex; flex-wrap: wrap; gap: var(--s3); font-size: 12px; color: var(--text-dim); }
+.ro-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.ro-sw { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.ro-sw.waiting { box-shadow: inset 0 0 0 1.5px var(--amber); }
+.ro-sw.holding { background: rgba(255, 181, 71, .55); }
+.ro-sw.crossing { background: var(--green); }
+.ro-sw.done { background: var(--stroke-2); }
+.ro-sw.stuck { background: var(--red); }
+.roster { display: flex; flex-direction: column; gap: var(--s2); }
+.ro-row { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: center; gap: var(--s3); }
+.ro-dir { font: 700 13px/1 var(--f-mono); }
+.ro-cars { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--s2); }
+.ro-car {
+  display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; min-width: 0;
+  border-radius: 10px; border: 1px solid var(--stroke); background: rgba(5, 8, 15, .45);
+  font: 600 12px/1 var(--f-mono); color: var(--text); cursor: default;
+  transition: background .3s, border-color .3s, color .3s, opacity .3s;
+}
+.ro-car .ro-id { color: var(--dc); }
+.ro-turn { display: inline-flex; color: var(--text-dim); }
+.ro-turn svg { width: 12px; height: 12px; }
+.ro-v { margin-left: auto; color: var(--text-faint); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ro-car.pending { opacity: .5; border-style: dashed; }
+.ro-car.waiting { border-color: rgba(255, 181, 71, .6); }
+.ro-car.waiting .ro-v { color: var(--amber); }
+.ro-car.holding { border-color: rgba(255, 181, 71, .7); background: rgba(255, 181, 71, .14); }
+.ro-car.holding .ro-v { color: var(--amber); }
+.ro-car.crossing { border-color: rgba(60, 242, 160, .7); background: rgba(60, 242, 160, .14); }
+.ro-car.crossing .ro-v { color: var(--green); font-weight: 700; }
+.ro-car.done { opacity: .7; }
+.ro-car.stuck { border-color: rgba(255, 77, 109, .75); background: rgba(255, 77, 109, .14); }
+.ro-car.stuck .ro-v { color: var(--red); font-weight: 700; }
+.single-3d ~ * .ro-car, body .ro-car:hover { border-color: var(--stroke-2); }
+.ro-car:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+@media (max-width: 1240px) { .ro-cars { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 1020px) { .ro-cars { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+@media (max-width: 720px) { .ro-cars { grid-template-columns: repeat(3, minmax(0, 1fr)); } .ro-legend { display: none; } }

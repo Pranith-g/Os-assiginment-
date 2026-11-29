@@ -7,11 +7,12 @@ import { EventLog } from './ui/log.js';
 import { CountUp } from './ui/countup.js';
 import { Compare, MODE_NAMES } from './ui/compare.js';
 import { TERMS, TEACHER } from './ui/content.js';
+import { Timeline } from './ui/timeline.js';
 
 const $ = (id) => document.getElementById(id);
 const SPEEDS = [0.5, 1, 2, 3, 4];
 const BASE_RATE = 2;      // simulated seconds per real second at 1x
-const PRE_ROLL = 4.0;     // > SPAWN_LEAD so first cars reach the stop line by t = 0     // cars drive in before t = 0
+const PRE_ROLL = 4.0;     // cars drive in before t = 0 (must exceed SPAWN_LEAD so the first cars reach the stop line on time)
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 const state = {
@@ -20,11 +21,14 @@ const state = {
 };
 let vehicles = makeVehicles(state.seed);
 let results = {};
+let headless = {};   // full runs per mode, for the timeline
+let r3d = null;      // shared 3D renderer (one WebGL context for the page)
 let runs = [];
 
 // ------------------------------------------------------------------ setup helpers
 function computeResults() {
-  results = Object.fromEntries(MODES.map((m) => [m, runHeadless(m, vehicles).summary]));
+  headless = Object.fromEntries(MODES.map((m) => [m, runHeadless(m, vehicles)]));
+  results = Object.fromEntries(MODES.map((m) => [m, headless[m].summary]));
   compare.setResults(results, state.seed);
 }
 
@@ -36,8 +40,19 @@ function makeRun(mode, canvas, compact) {
   return run;
 }
 
+function makeRun3d(mode) {
+  r3d.reset();
+  r3d.reducedMotion = reducedMotion.matches;
+  const run = { mode, canvas: $('canvas-3d'), renderer: r3d, sim: new Simulation(mode, vehicles), flags: {}, el: null };
+  r3d.highlight = state.highlight;
+  r3d.onCollision = (ev) => onCollision(run, ev);
+  return run;
+}
+
 function buildRuns() {
-  if (state.view === 'single') {
+  if (state.view === '3d') {
+    runs = [makeRun3d(state.mode)];
+  } else if (state.view === 'single') {
     runs = [makeRun(state.mode, $('main-canvas'), false)];
   } else {
     const wrap = $('grid-wrap');
@@ -73,6 +88,40 @@ function restart() {
   setPlaying(true);
   updateChrome();
   updatePanels(true);
+  updateTimeline();
+}
+
+// ------------------------------------------------------------------ timeline
+const TL_SUB = {
+  unsafe: 'Who was inside each quadrant. Red = two cars in the same quadrant at once (a collision). Click or drag to jump.',
+  deadlock: 'Each car takes its first quadrant at t = 0 and never gets its second. Click or drag to jump.',
+  ordered: 'Who held each quadrant semaphore. Outlined = held while waiting for the second quadrant. Click or drag to jump.',
+  signal: 'Who held each quadrant semaphore, under the light phases. No two cars ever share a row. Click or drag to jump.',
+};
+function updateTimeline() {
+  if (!headless[state.mode]) return;
+  timeline.setRun(headless[state.mode].sim);
+  $('tl-sub').textContent = TL_SUB[state.mode];
+  $('tl-legend').dataset.mode = state.mode;
+}
+
+/** Jump to simulated time `target`: restart and fast-forward (the engine is deterministic). */
+function seek(target) {
+  const wasPlaying = state.playing && !state.ended;
+  restart();
+  while (state.t < target) {
+    state.t = Math.min(target, state.t + 0.05);
+    for (const r of runs) { if (state.t >= 0) r.sim.advanceTo(state.t); r.renderer.update(r.sim, state.t, 0.05); }
+  }
+  // do not replay teacher pauses for moments that are already behind us
+  for (const r of runs) {
+    const sim = r.sim;
+    r.flags.collision = sim.collisionEvents.length > 0;
+    r.flags.deadlock = !!sim.deadlockChain;
+    r.flags.ew = sim.log.some((l) => l.type === 'SIGNAL' && l.phase === 'EW' && l.state === 'GREEN');
+  }
+  setPlaying(wasPlaying);
+  updatePanels(true);
 }
 
 // ------------------------------------------------------------------ chrome
@@ -82,9 +131,14 @@ function updateChrome() {
   $('hud-mode').textContent = MODE_NAMES[state.mode]; $('hud-mode').dataset.mode = state.mode;
   $('metrics-mode').textContent = MODE_NAMES[state.mode];
   document.querySelectorAll('.vt').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === state.view)));
-  $('single-wrap').hidden = state.view !== 'single';
-  $('grid-wrap').hidden = state.view !== 'grid';
-  $('coll-counter').hidden = !(state.view === 'single' && state.mode === 'unsafe');
+  const solo = state.view !== 'grid';
+  $('single-wrap').hidden = !solo;
+  $('grid-wrap').hidden = solo;
+  const is3d = state.view === '3d';
+  $('single-wrap').classList.toggle('single-3d', is3d);
+  for (const id of ['canvas-3d', 'labels-3d', 'cam-presets']) $(id).hidden = !is3d;
+  $('main-canvas').setAttribute('aria-hidden', String(is3d));
+  $('coll-counter').hidden = !(solo && state.mode === 'unsafe');
   for (const r of runs) if (r.el) r.el.classList.toggle('focused', r.mode === state.mode);
 }
 
@@ -99,16 +153,38 @@ function positionGlider() {
 function setMode(m, { restart: doRestart = true } = {}) {
   const changed = m !== state.mode;
   state.mode = m;
-  if (state.view === 'single' && (changed || doRestart)) { restart(); return; }
+  if (state.view !== 'grid' && (changed || doRestart)) { restart(); return; }
   log.reset();
   updateChrome();
   updatePanels(true);
+  updateTimeline();
 }
 
-function setView(v) {
+async function setView(v) {
   if (v === state.view) return;
+  if (v === '3d' && !(await ensure3D())) return;
   state.view = v;
   restart();
+}
+
+// Three.js is loaded only when the 3D view is first opened, so the 2D page stays light.
+async function ensure3D() {
+  if (r3d) return true;
+  const loading = $('loading-3d');
+  loading.hidden = false; loading.textContent = 'Loading 3D…';
+  $('single-wrap').hidden = false;
+  try {
+    const { Renderer3D } = await import('./render/renderer3d.js');
+    r3d = new Renderer3D($('canvas-3d'), $('labels-3d'), { reducedMotion: reducedMotion.matches });
+    loading.hidden = true;
+    return true;
+  } catch (err) {
+    console.error(err);
+    loading.textContent = '3D needs WebGL, which this browser has turned off. Showing the 2D view.';
+    setTimeout(() => { loading.hidden = true; }, 3500);
+    document.querySelector('.vt[data-view="3d"]').disabled = true;
+    return false;
+  }
 }
 
 function setPlaying(p) {
@@ -252,14 +328,14 @@ function updateHud(sim) {
 // ------------------------------------------------------------------ drama
 let lastFlash = 0, lastCollisionShown = 0;
 function onCollision(run, ev) {
-  if (run.mode !== state.mode && state.view === 'single') return;
+  if (run.mode !== state.mode && state.view !== 'grid') return;
   const now = performance.now();
   if (run.mode === state.mode && now - lastFlash > 220 && !reducedMotion.matches) {
     lastFlash = now;
     const f = $('flash');
     f.classList.remove('on'); void f.offsetWidth; f.classList.add('on');
   }
-  if (run.mode === state.mode && state.view === 'single') {
+  if (run.mode === state.mode && state.view !== 'grid') {
     const cc = $('coll-counter');
     $('coll-num').textContent = String(run.sim.collisions);
     cc.classList.remove('bump'); void cc.offsetWidth; cc.classList.add('bump');
@@ -270,7 +346,7 @@ function onCollision(run, ev) {
 function checkBanner() {
   const sim = focused().sim;
   const b = $('banner');
-  if (sim.deadlockChain && state.view === 'single') {
+  if (sim.deadlockChain && state.view !== 'grid') {
     if (b.hidden) {
       $('banner-cycle').textContent = sim.deadlockChain.join('  →  ');
       $('banner-detail').textContent = sim.deadlockDetail.map((d) => `${d.vid} holds Q${d.holds}, waits Q${d.wants}`).join(' · ');
@@ -289,7 +365,7 @@ function checkEnd() {
   state.ended = true;
   const sim = focused().sim;
   const s = sim.summary();
-  if (state.view === 'single') {
+  if (state.view !== 'grid') {
     $('done-title').textContent = sim.deadlockChain ? 'Run aborted by the watchdog' : 'Run complete';
     $('done-text').textContent = sim.deadlockChain
       ? `0 of ${s.total} vehicles crossed. Circular wait froze the junction.`
@@ -356,7 +432,7 @@ function buildDrawer() {
     el.addEventListener('mouseenter', on); el.addEventListener('focusin', on);
     el.addEventListener('mouseleave', off); el.addEventListener('focusout', off);
     const btn = el.querySelector('[data-show]');
-    if (btn) btn.addEventListener('click', () => { if (state.view !== 'single') state.view = 'single'; setMode(t.show); });
+    if (btn) btn.addEventListener('click', () => { if (state.view === 'grid') state.view = 'single'; setMode(t.show); });
     box.appendChild(el);
   }
 }
@@ -400,6 +476,7 @@ function frame(now) {
     r.renderer.resize();
     r.renderer.draw(r.sim, state.t);
   }
+  timeline.draw(state.t);
   checkBanner();
   checkTeacher();
   checkEnd();
@@ -420,6 +497,7 @@ function step() {
 
 // ------------------------------------------------------------------ wiring
 const log = new EventLog($('log'), $('filters'), $('btn-follow'));
+const timeline = new Timeline($('timeline'), $('tl-tip'), { onSeek: seek });
 const compare = new Compare($('compare-grid'), $('perdir'), $('compare-table'), $('compare-sub'));
 
 document.querySelectorAll('.mode').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode, { restart: true })));
@@ -454,6 +532,14 @@ $('btn-drawer-close').addEventListener('click', () => openDrawer(false));
 $('scrim').addEventListener('click', () => openDrawer(false));
 $('btn-compare').addEventListener('click', () => { $('compare').scrollIntoView({ behavior: reducedMotion.matches ? 'auto' : 'smooth' }); compare.play(); });
 $('btn-replay-compare').addEventListener('click', () => compare.play());
+$('cam-presets').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-cam]');
+  if (!b || !r3d) return;
+  const cam = b.dataset.cam;
+  const on = r3d.setCamera(cam);
+  if (cam === 'spin') b.setAttribute('aria-pressed', String(on));
+  else $('cam-presets').querySelectorAll('[data-cam]:not([data-cam="spin"])').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+});
 window.addEventListener('resize', positionGlider);
 
 document.addEventListener('keydown', (e) => {
@@ -466,11 +552,13 @@ document.addEventListener('keydown', (e) => {
   else if (k === 'r') restart();
   else if (['1', '2', '3', '4'].includes(k)) setMode(MODES[Number(k) - 1]);
   else if (k === 'g') setView(state.view === 'grid' ? 'single' : 'grid');
+  else if (k === 'd') setView(state.view === '3d' ? 'single' : '3d');
   else if (k === 'h') openDrawer(!$('drawer').classList.contains('open'));
   else if (k === 't') setTeacher(!state.teacher);
 });
 
 reducedMotion.addEventListener?.('change', () => { for (const r of runs) r.renderer.reducedMotion = reducedMotion.matches; });
+window.addEventListener('resize', () => { timeline.dirty = true; });
 
 // URL params (?mode=deadlock&view=grid&seed=7&speed=2&teacher=1) for demos and screenshots
 const params = new URLSearchParams(location.search);
@@ -483,6 +571,7 @@ if (params.get('teacher') === '1') setTeacher(true);
 buildDrawer();
 setSpeed(state.speedIdx);
 computeResults();
+if (params.get('view') === '3d' && (await ensure3D())) state.view = '3d';
 restart();
 if (params.has('t')) { const target = Number(params.get('t')); while (state.t < target) { state.t = Math.min(target, state.t + 0.05); for (const r of runs) { if (state.t >= 0) r.sim.advanceTo(state.t); r.renderer.update(r.sim, state.t, 0.05); } } }
 if (params.get('paused') === '1') setPlaying(false);

@@ -25,9 +25,14 @@ Four modes are simulated with the SAME input, so they can be compared:
 
 Run:  python traffic_semaphore.py               (runs all 4 modes + comparison table)
       python traffic_semaphore.py --mode signal  (only the main solution, full log)
+      python traffic_semaphore.py --runs 5       (repeat each mode, show run-to-run spread)
+      python traffic_semaphore.py --json out.json (also save vehicles, results and logs)
+Tests: python -m unittest discover tests
 """
 import argparse
+import json
 import random
+import statistics
 import threading
 import time
 
@@ -42,6 +47,14 @@ SCALE = 0.025                     # 1 simulated second = 25 ms real time
 
 NEEDS = {"N": (0, 1), "E": (1, 2), "S": (2, 3), "W": (3, 0)}
 PHASE = {"N": "NS", "S": "NS", "E": "EW", "W": "EW"}
+
+
+def jain_index(values):
+    """Jain's fairness index: (sum x)^2 / (n * sum x^2). 1.0 = every value equal,
+    1/n = one value takes everything. All-zero input (nobody waited) counts as fair."""
+    values = list(values)
+    sq = sum(x * x for x in values)
+    return 1.0 if sq == 0 else sum(values) ** 2 / (len(values) * sq)
 
 
 def make_vehicles(seed):
@@ -264,11 +277,13 @@ class Intersection:
         crossed = [r for r in self.results if r["status"] == "crossed"]
         waits = [r["wait"] for r in crossed] or [0]
         per_dir = {d: [r["wait"] for r in crossed if r["dir"] == d] for d in DIRS}
+        per_dir_avg = {d: (sum(w) / len(w) if w else 0) for d, w in per_dir.items()}
         return {
             "mode": self.mode, "crossed": len(crossed), "total": len(self.vehicles),
             "collisions": self.collisions, "deadlock": self.deadlock_chain is not None,
             "avg_wait": sum(waits) / len(waits), "max_wait": max(waits),
-            "per_dir": {d: (sum(w) / len(w) if w else 0) for d, w in per_dir.items()},
+            "per_dir": per_dir_avg,
+            "fairness": jain_index(per_dir_avg.values()),   # across directions, 1.0 = even
             "time": total, "throughput": 60 * len(crossed) / total if total else 0,
         }
 
@@ -285,7 +300,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", default="all", choices=["all", "unsafe", "deadlock", "ordered", "signal"])
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--runs", type=int, default=1,
+                    help="repeat each mode N times; thread scheduling makes some modes vary")
+    ap.add_argument("--json", metavar="PATH", help="also write vehicles, results and logs as JSON")
     args = ap.parse_args()
+    if args.runs < 1:
+        ap.error("--runs must be at least 1")
 
     vehicles = make_vehicles(args.seed)
     print("INPUT")
@@ -297,13 +317,16 @@ def main():
         print(f"  {v['id']:<8}{v['dir']:<5}{v['arrival']:>11}{v['speed']:>8}{v['cross']:>10}")
 
     modes = ["unsafe", "deadlock", "ordered", "signal"] if args.mode == "all" else [args.mode]
-    results = []
+    results, logs, repeats = [], {}, {}
     for m in modes:
         print(f"\n=================== MODE: {m.upper()} ===================")
         sim = Intersection(m, [dict(v) for v in vehicles])
         res = sim.run()
         print_log(sim, None if args.mode != "all" else (40 if m == "signal" else 14))
         results.append(res)
+        logs[m] = sim.log
+        repeats[m] = [res] + [Intersection(m, [dict(v) for v in vehicles]).run()
+                              for _ in range(args.runs - 1)]
 
     print("\n=================== COMPARISON ===================")
     print(f"{'Mode':<10}{'Crossed':>9}{'Collisions':>12}{'Deadlock':>10}"
@@ -315,6 +338,30 @@ def main():
     print("\nAverage wait per direction (s):")
     for r in results:
         print(f"  {r['mode']:<10}" + "  ".join(f"{d}:{r['per_dir'][d]:5.1f}" for d in DIRS))
+
+    print("\nFairness across directions (Jain's index of the averages above, 1.00 = even):")
+    for r in results:
+        note = "  (nobody waited)" if r["crossed"] and r["avg_wait"] == 0 else \
+               "  (deadlock: nobody crossed)" if r["deadlock"] else ""
+        print(f"  {r['mode']:<10}{r['fairness']:5.2f}{note}")
+
+    if args.runs > 1:
+        print(f"\n=================== {args.runs} RUNS PER MODE ===================")
+        print("Threads are scheduled by the OS, so the order in which waiting cars win a")
+        print("semaphore can change between runs. Spread of the average wait:")
+        print(f"{'Mode':<10}{'AvgWait mean':>14}{'min':>8}{'max':>8}{'stdev':>8}{'Collisions':>12}{'Deadlocks':>11}")
+        for m, rs in repeats.items():
+            w = [r["avg_wait"] for r in rs]
+            print(f"{m:<10}{statistics.mean(w):>13.1f}s{min(w):>7.1f}s{max(w):>7.1f}s"
+                  f"{statistics.pstdev(w):>7.1f}s{sum(r['collisions'] for r in rs) / len(rs):>12.1f}"
+                  f"{sum(r['deadlock'] for r in rs):>8}/{len(rs)}")
+
+    if args.json:
+        with open(args.json, "w", encoding="utf-8") as f:
+            json.dump({"seed": args.seed, "vehicles": vehicles, "results": results,
+                       "runs": {m: rs for m, rs in repeats.items()} if args.runs > 1 else None,
+                       "logs": logs}, f, indent=2)
+        print(f"\nSaved {args.json}")
 
 
 if __name__ == "__main__":

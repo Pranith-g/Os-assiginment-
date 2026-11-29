@@ -9,6 +9,7 @@ const METRICS = [
   { key: 'collisions', title: 'Collisions', unit: 'count · lower is better', fmt: (r) => String(r.collisions), val: (r) => r.collisions },
   { key: 'avg', title: 'Average wait', unit: 'seconds · lower is better', fmt: (r) => `${r.avg_wait.toFixed(1)}s`, val: (r) => r.avg_wait },
   { key: 'max', title: 'Maximum wait', unit: 'seconds · lower is better', fmt: (r) => `${r.max_wait.toFixed(1)}s`, val: (r) => r.max_wait },
+  { key: 'fair', title: 'Fairness', unit: "Jain's index of per-direction waits · 1.00 = even", fmt: (r) => r.fairness.toFixed(2), val: (r) => r.fairness, max: () => 1, na: (r) => r.crossed > 0 && r.avg_wait === 0 },
   { key: 'vpm', title: 'Throughput', unit: 'vehicles per minute', fmt: (r) => r.throughput.toFixed(1), val: (r) => r.throughput },
 ];
 
@@ -29,11 +30,13 @@ export class Compare {
       const bars = card.querySelector('.bars');
       for (const m of MODES) {
         const r = results[m];
-        const v = M.val(r);
         const row = document.createElement('div');
         row.className = 'brow'; row.tabIndex = 0;
         row.style.setProperty('--c', MODE_COLORS[m]);
-        const note = m === 'deadlock' && r.deadlock && (M.key === 'avg' || M.key === 'max' || M.key === 'vpm') ? '<span class="badge">DEADLOCK</span>' : M.fmt(r);
+        const dead = m === 'deadlock' && r.deadlock && ['avg', 'max', 'vpm', 'fair'].includes(M.key);
+        const na = !dead && M.na && M.na(r);
+        const note = dead ? '<span class="badge">DEADLOCK</span>' : na ? '<span class="badge na">NO WAITS</span>' : M.fmt(r);
+        const v = dead || na ? 0 : M.val(r);
         row.innerHTML = `<span class="nm">${MODE_NAMES[m]}</span><span class="tr"><span class="fl" data-w="${(v / max) * 100}"></span></span><span class="vl">${note}</span>
           <span class="tip">${MODE_NAMES[m]}: ${M.fmt(r)}${r.deadlock ? ' (run aborted by deadlock)' : ''}</span>`;
         bars.appendChild(row);
@@ -48,8 +51,8 @@ export class Compare {
         ${MODES.map((m) => { const v = results[m].per_dir[d]; return `<div class="pd-bar${v === 0 ? ' zero' : ''}" style="--c:${MODE_COLORS[m]}" data-h="${(v / pmax) * 100}" title="${MODE_NAMES[m]}, from ${d}: ${v.toFixed(1)} s"><span>${v.toFixed(1)}</span></div>`; }).join('')}
       </div></div>`).join('')}</div>`;
     // table
-    this.tableEl.innerHTML = `<thead><tr><th>Mode</th><th>Crossed</th><th>Collisions</th><th>Deadlock</th><th>Avg wait</th><th>Max wait</th><th>Veh/min</th>${DIRS.map((d) => `<th>${d} wait</th>`).join('')}</tr></thead>
-      <tbody>${MODES.map((m) => { const r = results[m]; return `<tr><td>${m}</td><td>${r.crossed}/${r.total}</td><td>${r.collisions}</td><td>${r.deadlock ? 'YES' : 'no'}</td><td>${r.avg_wait.toFixed(1)}s</td><td>${r.max_wait.toFixed(1)}s</td><td>${r.throughput.toFixed(1)}</td>${DIRS.map((d) => `<td>${r.per_dir[d].toFixed(1)}</td>`).join('')}</tr>`; }).join('')}</tbody>`;
+    this.tableEl.innerHTML = `<thead><tr><th>Mode</th><th>Crossed</th><th>Collisions</th><th>Deadlock</th><th>Avg wait</th><th>Max wait</th><th>Veh/min</th><th>Fairness</th>${DIRS.map((d) => `<th>${d} wait</th>`).join('')}</tr></thead>
+      <tbody>${MODES.map((m) => { const r = results[m]; return `<tr><td>${m}</td><td>${r.crossed}/${r.total}</td><td>${r.collisions}</td><td>${r.deadlock ? 'YES' : 'no'}</td><td>${r.avg_wait.toFixed(1)}s</td><td>${r.max_wait.toFixed(1)}s</td><td>${r.throughput.toFixed(1)}</td><td>${r.fairness.toFixed(2)}</td>${DIRS.map((d) => `<td>${r.per_dir[d].toFixed(1)}</td>`).join('')}</tr>`; }).join('')}</tbody>`;
     this.showStatic();
   }
   /** Bars at their final size with no animation (the resting state). */

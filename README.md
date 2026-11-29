@@ -39,7 +39,13 @@ Then open http://localhost:5173. Other commands:
 | `npm run verify` | Headless check of the JS engine against the Python reference (seed 7, or `npm run verify -- 42`) |
 | `npm run build:single` | One self-contained HTML file in `ui/dist-single/semaphore-junction.html` (works offline by double-click, fonts fall back if offline) |
 
-The Python program is unchanged: `python traffic_semaphore.py`.
+Python: `python traffic_semaphore.py` (same output as before, plus a fairness section at the end). New options:
+
+| Command | What it does |
+|---|---|
+| `python traffic_semaphore.py --runs 5` | Repeats each mode 5 times and shows the spread of the average wait. Ordered varies between runs because the OS schedules the threads; signal does not. |
+| `python traffic_semaphore.py --json out.json` | Also saves the vehicles, results and logs as JSON (for the report or other tools) |
+| `python -m unittest discover tests` | 9 tests: identical input to the browser port, race condition, deadlock cycle, safe modes, lights respected, signal fairer than ordered (about 4 s) |
 
 ## 60-second demo script
 
@@ -58,8 +64,18 @@ Open the page full-screen. Seed stays at 7.
 **Teacher mode** (the button in the header, or **T**) does the pausing for you: it stops at the first collision,
 at the deadlock, at the first East-West green and at the first starving car in ordered mode, with a caption of what to say.
 
-Keyboard: `Space` play/pause, `→` step to the next event, `R` restart, `1`–`4` mode, `G` side by side, `H` how it works, `T` teacher mode.
-URL parameters also work for demos: `?mode=deadlock&view=grid&seed=7&speed=2&teacher=1`.
+Keyboard: `Space` play/pause, `→` step to the next event, `R` restart, `1`–`4` mode, `G` side by side, `D` 3D view, `H` how it works, `T` teacher mode.
+URL parameters also work for demos: `?mode=deadlock&view=grid&seed=7&speed=2&teacher=1` (`view` can be `single`, `grid` or `3d`).
+
+## 3D view, timeline and fairness
+
+![3D deadlock](ui/docs/3d-deadlock.png)
+
+- **3D view** (the **3D** button or **D**): the same simulation in an orbitable 3D city. A held quadrant raises a translucent "lock wall" (amber when held, red for collision or deadlock), so mutual exclusion reads as a physical barrier. Wait-for arrows arc above the walls, and in deadlock they close into a ring. Camera presets: Orbit, Top, Street (driver's view from the north approach) and Auto-rotate. Three.js is loaded only when the 3D view is opened, so the 2D page stays small. If WebGL is off, it falls back to 2D.
+- **Semaphore timeline**: a Gantt chart under the controls with one row per quadrant and one bar per car that held it. An outlined bar means "held while still waiting for the second quadrant" (hold and wait). A solid bar means crossing. In unsafe mode the overlaps are red (each one is a collision), in deadlock the four bars are stuck forever, ordered shows the long Q0 holds that starve N and W, and signal sits under a strip of light phases. Click or drag to jump to any moment (arrow keys work too).
+- **Fairness**: Jain's fairness index of the per-direction average waits (1.00 = every direction waits the same). Signal 0.93 against ordered 0.73 on seed 7, which turns "signal is fairer" from a claim into a number. Shown in the comparison and printed by both the Python program and `npm run verify`.
+
+![Timeline](ui/docs/timeline.png)
 
 ## What I built
 
@@ -75,17 +91,22 @@ URL parameters also work for demos: `?mode=deadlock&view=grid&seed=7&speed=2&tea
 `npm run verify` runs all four modes headless:
 
 ```
-Mode        Crossed  Collisions  Deadlock  AvgWait  MaxWait  Veh/min
-unsafe        22/22          38        no     0.0s     0.0s     86.7
-deadlock       0/22           0       YES     0.0s     0.0s      0.0
-ordered       22/22           0        no    20.7s    46.2s     22.8
-signal        22/22           0        no    18.4s    48.7s     20.8
+Mode        Crossed  Collisions  Deadlock  AvgWait  MaxWait  Veh/min  Fairness
+unsafe        22/22          38        no     0.0s     0.0s     86.7      1.00
+deadlock       0/22           0       YES     0.0s     0.0s      0.0      1.00
+ordered       22/22           0        no    20.7s    46.2s     22.8      0.73
+signal        22/22           0        no    18.4s    48.7s     20.8      0.93
 PASS  unsafe has collisions
 PASS  deadlock mode deadlocks
 PASS  ordered completes all vehicles safely
 PASS  signal completes all vehicles safely
 PASS  signal has lower average wait than ordered
+PASS  signal shares waiting more fairly than ordered (Jain index)
+PASS  timeline trace: no two holds of one quadrant overlap in safe modes
 ```
+(Unsafe and deadlock show 1.00 only because nobody waited; the comparison labels them "no waits" and "deadlock".)
+
+`.github/workflows/test.yml` runs the Python tests, `npm run verify` and the build on every push and pull request.
 
 The Python program on the same seed gives unsafe 38 collisions, deadlock detected at t = 1.0 s with the same cycle
 text, ordered 22/22 with about 25 s average wait, and signal 22/22 with 18.4 s average wait. Unsafe, deadlock and signal
@@ -95,7 +116,8 @@ runs end on exactly the headless numbers. Checks also pass for seeds 1, 42, 99 a
 
 ## Choices I made
 
-- **Stack:** Vite + plain JavaScript modules, no framework. Canvas does the heavy drawing and the panels are simple DOM, so React would only add weight. One dependency (Vite, dev only).
+- **Stack:** Vite + plain JavaScript modules, no framework. Canvas does the heavy drawing and the panels are simple DOM, so React would only add weight. Dependencies: Vite (dev only) and Three.js (3D view only, loaded on demand).
+- **3D reuses the 2D motion.** The 3D renderer runs an off-screen 2D renderer for car kinematics and only places meshes, so both views always agree.
 - **Deterministic time instead of threads.** The browser has no threads with blocking semaphores, so I turned each thread into a generator on a discrete-event scheduler. This gives the same behaviour as the Python program, but every run with the same seed is identical, which makes the demo repeatable.
 - **Which waiter wins a semaphore.** Python waiters call `acquire(timeout=0.05 s)`, which with `SCALE = 0.025` re-queues them every 2 simulated seconds. The engine reproduces that rule. One addition: cars in the same lane are physically in a queue, so in ordered mode only the front car of each lane can win (Python can, rarely, let a later car in the same lane overtake).
 - **Geometry.** Each car takes the path the docstring describes (N: Q0→Q1, E: Q1→Q2, S: Q2→Q3, W: Q3→Q0) as a left turn, with inbound and outbound lanes on one side of each road and a hatched median on the other side. That is the only layout where every path stays inside its two quadrants, and it makes the deadlock look like real gridlock: each stuck car blocks the next car's path.
@@ -114,12 +136,13 @@ runs end on exactly the headless numbers. Checks also pass for seeds 1, 42, 99 a
 ## Repository layout
 
 ```
-traffic_semaphore.py        Python reference implementation (unchanged)
+traffic_semaphore.py        Python reference implementation (+ fairness, --runs, --json)
+tests/                      Python unit tests
 ui/
   index.html                page shell, fonts, SVG icons
   src/engine/               random.js, constants.js, vehicles.js, sim.js  (no DOM)
-  src/render/               geometry.js, renderer.js                      (canvas)
-  src/ui/                   log, metrics count-up, comparison charts, drawer and teacher texts
+  src/render/               geometry.js, renderer.js (canvas), renderer3d.js (Three.js)
+  src/ui/                   log, metrics count-up, comparison charts, timeline, drawer and teacher texts
   src/main.js               app state, animation loop, controls
   scripts/verify.mjs        headless check against the Python reference
   scripts/single-file.mjs   single-file build for hosting

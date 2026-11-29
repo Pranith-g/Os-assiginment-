@@ -8,9 +8,12 @@
     "build": "vite build",
     "preview": "vite preview",
     "verify": "node scripts/verify.mjs",
-    "build:single": "vite build && node scripts/single-file.mjs"
+    "build:single": "vite build --mode single && node scripts/single-file.mjs"
   },
   "devDependencies": {
     "vite": "^6.3.5"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
   }
 }

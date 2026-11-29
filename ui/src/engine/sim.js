@@ -35,6 +35,11 @@ export class Simulation {
     this.wanting = new Map();  // vehicle id -> quadrant
     this.collisions = 0;
     this.collisionEvents = [];
+    // --- interval trace for the semaphore timeline (renderer-only, not in the Python output)
+    //     hold:   quadrant semaphore held by vid   (lock modes)
+    //     occupy: vid physically inside a quadrant (every mode)
+    this.trace = [];
+    this._open = new Map();
     this.deadlockChain = null;
     this.deadlockDetail = null;
     this.results = [];
@@ -188,6 +193,7 @@ export class Simulation {
     if (this.abort) { this._release(this.quadSem[q]); return false; }
     this.holder.set(q, vid);
     s.holds.push(q);
+    this._traceOpen(`h${q}`, { kind: 'hold', q, vid, from: this.t, to: null });
     return true;
   }
 
@@ -196,6 +202,7 @@ export class Simulation {
     const vid = this.holder.get(q);
     this.holder.delete(q);
     if (vid) { const s = this.vs.get(vid); s.holds = s.holds.filter((x) => x !== q); }
+    this._traceClose(`h${q}`);
     this._release(this.quadSem[q]);
   }
 
@@ -203,6 +210,7 @@ export class Simulation {
     // critical section entry: collision check
     this.occupancy[q] += 1;
     this.occupants[q].push(vid);
+    this._traceOpen(`o${q}${vid}`, { kind: 'occupy', q, vid, from: this.t, to: null });
     if (this.occupancy[q] > 1) {
       this.collisions += 1;
       const others = this.occupants[q].filter((x) => x !== vid);
@@ -213,9 +221,13 @@ export class Simulation {
 
   leave(q, vid) {
     this.occupancy[q] -= 1;
+    this._traceClose(`o${q}${vid}`);
     const i = this.occupants[q].indexOf(vid);
     if (i >= 0) this.occupants[q].splice(i, 1);
   }
+
+  _traceOpen(key, item) { this.trace.push(item); this._open.set(key, item); }
+  _traceClose(key) { const it = this._open.get(key); if (it) { it.to = this.t; this._open.delete(key); } }
 
   // ------------------------------------------------------------ traffic light thread
   *controller() {
@@ -358,10 +370,17 @@ export class Simulation {
       mode: this.mode, crossed: crossed.length, total: this.vehicles.length,
       collisions: this.collisions, deadlock: this.deadlockChain !== null,
       avg_wait: waits.reduce((a, b) => a + b, 0) / waits.length, max_wait: Math.max(...waits),
-      per_dir: perDir, time: total, throughput: total ? (60 * crossed.length) / total : 0,
+      per_dir: perDir, fairness: jain(DIRS.map((d) => perDir[d])), time: total, throughput: total ? (60 * crossed.length) / total : 0,
       finished: this.done,
     };
   }
+}
+
+/** Jain's fairness index of the per-direction average waits: 1 = every direction waits the
+ *  same, 1/n = one direction takes all the waiting. All-zero waits count as perfectly fair. */
+export function jain(xs) {
+  const sum = xs.reduce((a, b) => a + b, 0), sq = xs.reduce((a, b) => a + b * b, 0);
+  return sq === 0 ? 1 : (sum * sum) / (xs.length * sq);
 }
 
 export function runHeadless(mode, vehicles) {

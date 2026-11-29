@@ -31,6 +31,7 @@
       <symbol id="i-signal" viewBox="0 0 24 24"><rect x="8" y="2.5" width="8" height="19" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="7.5" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor" opacity=".5"/><circle cx="12" cy="16.5" r="1.6" fill="currentColor" opacity=".5"/></symbol>
       <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4 2.8 19.5h18.4L12 4Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 10v4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="17" r="1.1" fill="currentColor"/></symbol>
       <symbol id="i-order" viewBox="0 0 24 24"><path d="M5 7h10M5 12h7M5 17h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M18 5v13m0 0-2.5-2.5M18 18l2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-cube" viewBox="0 0 24 24"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M4 7.5 12 12l8-4.5M12 12v9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
       <symbol id="i-follow" viewBox="0 0 24 24"><path d="M12 5v13m0 0-5-5m5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     </defs>
   </svg>
@@ -78,6 +79,7 @@
     <div class="viewtoggle" role="group" aria-label="View">
       <button class="vt" data-view="single" aria-pressed="true" title="Single intersection"><svg><use href="#i-single"/></svg><span>Focus</span></button>
       <button class="vt" data-view="grid" aria-pressed="false" title="All four modes side by side (G)"><svg><use href="#i-grid"/></svg><span>All four</span></button>
+      <button class="vt" data-view="3d" aria-pressed="false" title="Orbit the junction in 3D (D)"><svg><use href="#i-cube"/></svg><span>3D</span></button>
     </div>
   </nav>
 
@@ -93,6 +95,15 @@
         </div>
         <div class="canvas-wrap" id="single-wrap">
           <canvas id="main-canvas" aria-label="Animated top-down intersection" role="img"></canvas>
+          <canvas id="canvas-3d" aria-label="3D view of the intersection. Drag to orbit, scroll to zoom." role="img" hidden></canvas>
+          <div class="labels-3d" id="labels-3d" aria-hidden="true" hidden></div>
+          <div class="cam-presets" id="cam-presets" role="group" aria-label="Camera" hidden>
+            <button class="btn tiny" data-cam="iso" aria-pressed="true">Orbit</button>
+            <button class="btn tiny" data-cam="top" aria-pressed="false">Top</button>
+            <button class="btn tiny" data-cam="street" aria-pressed="false">Street</button>
+            <button class="btn tiny" data-cam="spin" aria-pressed="false">Auto-rotate</button>
+          </div>
+          <div class="loading-3d" id="loading-3d" hidden>Loading 3D…</div>
           <div class="banner" id="banner" role="alert" aria-live="assertive" hidden>
             <div class="banner-ic"><svg><use href="#i-warn"/></svg></div>
             <div>
@@ -138,6 +149,24 @@
           <input type="number" id="seed" value="7" min="0" max="999999" inputmode="numeric" />
         </label>
         <div class="progress" aria-hidden="true"><div class="bar" id="progress-bar"></div></div>
+      </div>
+
+      <div class="card timeline-card" id="timeline-card">
+        <div class="card-head">
+          <div>
+            <h2>Semaphore timeline</h2>
+            <p class="dim tl-sub" id="tl-sub">Who held each quadrant, second by second. Click or drag to jump.</p>
+          </div>
+          <div class="tl-legend" id="tl-legend">
+            <span><i class="tl-sw hold"></i>Held, waiting</span>
+            <span><i class="tl-sw cross"></i>Held, crossing</span>
+            <span><i class="tl-sw coll"></i>Collision / stuck</span>
+          </div>
+        </div>
+        <div class="tl-wrap">
+          <canvas id="timeline" tabindex="0" role="img"></canvas>
+          <div class="tl-tip" id="tl-tip" hidden></div>
+        </div>
       </div>
     </section>
 
@@ -200,7 +229,7 @@
 
   <footer class="foot">
     <p>Logic ported line-for-line from <code>traffic_semaphore.py</code>: quadrant semaphores Q0–Q3, lane semaphores, traffic-light controller and deadlock watchdog. Times are simulated seconds.</p>
-    <p class="keys"><span><kbd>Space</kbd>play/pause</span><span><kbd>&rarr;</kbd>step</span><span><kbd>R</kbd>restart</span><span><kbd>1</kbd>–<kbd>4</kbd>mode</span><span><kbd>G</kbd>side by side</span><span><kbd>H</kbd>how it works</span><span><kbd>T</kbd>teacher mode</span></p>
+    <p class="keys"><span><kbd>Space</kbd>play/pause</span><span><kbd>&rarr;</kbd>step</span><span><kbd>R</kbd>restart</span><span><kbd>1</kbd>–<kbd>4</kbd>mode</span><span><kbd>G</kbd>side by side</span><span><kbd>D</kbd>3D view</span><span><kbd>H</kbd>how it works</span><span><kbd>T</kbd>teacher mode</span></p>
   </footer>
 
   <div class="scrim" id="scrim" hidden></div>

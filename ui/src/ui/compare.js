@@ -50,12 +50,18 @@ export class Compare {
     // table
     this.tableEl.innerHTML = `<thead><tr><th>Mode</th><th>Crossed</th><th>Collisions</th><th>Deadlock</th><th>Avg wait</th><th>Max wait</th><th>Veh/min</th>${DIRS.map((d) => `<th>${d} wait</th>`).join('')}</tr></thead>
       <tbody>${MODES.map((m) => { const r = results[m]; return `<tr><td>${m}</td><td>${r.crossed}/${r.total}</td><td>${r.collisions}</td><td>${r.deadlock ? 'YES' : 'no'}</td><td>${r.avg_wait.toFixed(1)}s</td><td>${r.max_wait.toFixed(1)}s</td><td>${r.throughput.toFixed(1)}</td>${DIRS.map((d) => `<td>${r.per_dir[d].toFixed(1)}</td>`).join('')}</tr>`; }).join('')}</tbody>`;
-    this.played = false;
+    this.showStatic();
+  }
+  /** Bars at their final size with no animation (the resting state). */
+  showStatic() {
+    this.gridEl.querySelectorAll('.fl').forEach((e) => { e.style.transition = 'none'; e.style.width = `${Math.max(0, +e.dataset.w)}%`; });
+    this.perdirEl.querySelectorAll('.pd-bar').forEach((e) => { e.style.transition = 'none'; e.style.height = `${+e.dataset.h}%`; });
+    requestAnimationFrame(() => this.gridEl.querySelectorAll('.fl, .pd-bar').forEach((e) => { e.style.transition = ''; }));
+    this.perdirEl.querySelectorAll('.pd-bar').forEach((e) => requestAnimationFrame(() => { e.style.transition = ''; }));
   }
   reset() {
     this.gridEl.querySelectorAll('.fl').forEach((e) => { e.style.width = '0'; });
     this.perdirEl.querySelectorAll('.pd-bar').forEach((e) => { e.style.height = '0'; });
-    this.played = false;
   }
   play() {
     this.reset();
@@ -63,6 +69,5 @@ export class Compare {
       this.gridEl.querySelectorAll('.fl').forEach((e, i) => { e.style.transitionDelay = `${(i % 4) * 90}ms`; e.style.width = `${Math.max(0, +e.dataset.w)}%`; });
       this.perdirEl.querySelectorAll('.pd-bar').forEach((e, i) => { e.style.transitionDelay = `${(i % 4) * 70}ms`; e.style.height = `${+e.dataset.h}%`; });
     }));
-    this.played = true;
   }
 }

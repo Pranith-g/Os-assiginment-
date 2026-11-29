@@ -26,7 +26,6 @@ let runs = [];
 function computeResults() {
   results = Object.fromEntries(MODES.map((m) => [m, runHeadless(m, vehicles).summary]));
   compare.setResults(results, state.seed);
-  if (isVisible($('compare'))) compare.play();
 }
 
 function makeRun(mode, canvas, compact) {
@@ -330,7 +329,8 @@ function showTeacher(c, t) {
   setPlaying(false);
   $('teacher-title').textContent = c.title;
   $('teacher-text').textContent = c.text;
-  $('teacher-say').textContent = `Say: “${c.say}”`;
+  $('teacher-say').innerHTML = '<b>What to say</b>';
+  $('teacher-say').append(c.say);
   $('teacher-time').textContent = `t = ${t.toFixed(1)} s`;
   $('teacher-card').hidden = false;
   $('teacher-next').focus({ preventScroll: true });
@@ -418,11 +418,6 @@ function step() {
   setPlaying(true);
 }
 
-function isVisible(el) {
-  const r = el.getBoundingClientRect();
-  return r.top < window.innerHeight && r.bottom > 0;
-}
-
 // ------------------------------------------------------------------ wiring
 const log = new EventLog($('log'), $('filters'), $('btn-follow'));
 const compare = new Compare($('compare-grid'), $('perdir'), $('compare-table'), $('compare-sub'));
@@ -475,10 +470,6 @@ document.addEventListener('keydown', (e) => {
   else if (k === 't') setTeacher(!state.teacher);
 });
 
-const io = new IntersectionObserver((entries) => {
-  for (const en of entries) if (en.isIntersecting && !compare.played) compare.play();
-}, { threshold: 0.25 });
-io.observe($('compare'));
 reducedMotion.addEventListener?.('change', () => { for (const r of runs) r.renderer.reducedMotion = reducedMotion.matches; });
 
 // URL params (?mode=deadlock&view=grid&seed=7&speed=2&teacher=1) for demos and screenshots

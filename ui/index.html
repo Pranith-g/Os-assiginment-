@@ -9,7 +9,7 @@
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2305070d'/%3E%3Crect x='7' y='7' width='8' height='8' rx='2' fill='%233cf2a0'/%3E%3Crect x='17' y='7' width='8' height='8' rx='2' fill='%23ffb547'/%3E%3Crect x='17' y='17' width='8' height='8' rx='2' fill='%2338e1ff'/%3E%3Crect x='7' y='17' width='8' height='8' rx='2' fill='%238f7bff'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Overpass:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -35,16 +35,14 @@
     </defs>
   </svg>
 
-  <div class="mesh" aria-hidden="true"><span></span><span></span><span></span></div>
   <div class="flash" id="flash" aria-hidden="true"></div>
 
   <header class="hero">
     <div class="brand">
       <div class="logo" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
       <div>
-        <p class="eyebrow">Operating Systems · Problem 12</p>
         <h1>Semaphore Junction</h1>
-        <p class="tagline">Four quadrants, four semaphores, one intersection. Watch a race condition, a deadlock, lock ordering and a fair signal schedule play out on the same 22 vehicles.</p>
+        <p class="tagline">OS assignment, problem 12. Every car needs two of the junction's four quadrants, and each quadrant is a binary semaphore. Pick a mode to see how 22 cars get through with no locks, naive locks, ordered locks or traffic lights.</p>
       </div>
     </div>
     <div class="hero-actions">
@@ -187,7 +185,6 @@
   <section class="compare" id="compare" aria-labelledby="compare-title">
     <div class="compare-head">
       <div>
-        <p class="eyebrow">Same seed · same vehicles · four strategies</p>
         <h2 id="compare-title">How the four modes compare</h2>
         <p class="dim" id="compare-sub">Computed by the same engine, run to completion for every mode.</p>
       </div>

@@ -30,17 +30,18 @@ The engine knows nothing about drawing; the renderer only reads engine state.
 |---|---|---|
 | --bg-0 | #05070d | page background |
 | --bg-1 | #0a0f1c | panels base |
-| --glass | rgba(16,24,44,.55) | glass cards |
-| --stroke | rgba(148,180,255,.12) | soft borders |
+| --glass | #0d1322 | solid panel surface |
+| --stroke | #1c2740 | borders |
 | --text | #e7ecf7 | primary text |
-| --text-dim | #8b97b3 | secondary text |
+| --text-dim | #9aa6c2 | secondary text (7.6:1) |
 | --cyan | #38e1ff | safe / free semaphore |
 | --amber | #ffb547 | held semaphore |
 | --red | #ff4d6d | danger only (collision, deadlock) |
 | --green | #3cf2a0 | go / green light |
-| --violet | #8f7bff | accents, focus ring |
+| --hl | #f2f5ff | drawer highlight |
 | radius | 18px cards, 12px controls, 999px pills |
-| fonts | Space Grotesk (display), Inter (text), JetBrains Mono (log, numbers) |
+| fonts | Overpass (display and text, road-sign style), JetBrains Mono (log, numbers) |
+| spacing | 4 / 8 / 12 / 16 / 24 / 32 px |
 | motion | spring cubic-bezier(.2,.9,.25,1.15); ease cubic-bezier(.22,1,.36,1); 160–600 ms |
 
 ## Steps

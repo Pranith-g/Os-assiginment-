@@ -7,7 +7,7 @@ import { DIRS, GREEN, YELLOW, ALL_RED, PHASE } from '../engine/constants.js';
 
 export const DIR_COLORS = { N: '#6ea8ff', E: '#b18cff', S: '#ff8fc8', W: '#5fe3c8' };
 const C = {
-  cyan: '#38e1ff', amber: '#ffb547', red: '#ff4d6d', green: '#3cf2a0', violet: '#8f7bff',
+  cyan: '#38e1ff', amber: '#ffb547', red: '#ff4d6d', green: '#3cf2a0', hl: '#f2f5ff', // hl = drawer highlight
   text: '#e7ecf7', dim: '#8b97b3',
 };
 const VMAX = 1.55, ACC = 1.6, BRAKE = 3.2;
@@ -74,10 +74,6 @@ export class Renderer {
     const g = ctx.createRadialGradient(W / 2, Hh / 2, S * 0.05, W / 2, Hh / 2, Math.max(W, Hh) * 0.75);
     g.addColorStop(0, '#0d1528'); g.addColorStop(1, '#060a14');
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, Hh);
-    // dot grid
-    ctx.fillStyle = 'rgba(140,170,255,0.07)';
-    const step = Math.max(10, S / 48);
-    for (let x = step / 2; x < W; x += step) for (let y = step / 2; y < Hh; y += step) ctx.fillRect(x, y, 1, 1);
 
     this.world(ctx);
     // city blocks in the four corners
@@ -109,12 +105,6 @@ export class Renderer {
     ctx.fillStyle = '#0a1020';
     ctx.fillRect(-E - 1, -H, 2 * E + 2, 2 * H);
     ctx.fillRect(-H, -E - 1, 2 * H, 2 * E + 2);
-    // asphalt texture
-    ctx.fillStyle = 'rgba(255,255,255,0.012)';
-    for (let i = 0; i < 900; i++) {
-      const x = (Math.sin(i * 12.9898) * 43758.5453) % 1, y = (Math.sin(i * 78.233) * 12345.6789) % 1;
-      ctx.fillRect(x * E * 1.9, y * E * 1.9, 0.012, 0.012);
-    }
     // medians on the unused half of each arm (channelised junction)
     for (const d of DIRS) {
       const k = { N: 0, E: 1, S: 2, W: 3 }[d];
@@ -347,10 +337,10 @@ export class Renderer {
 
   _drawCriticalOutline(ctx, pulse) {
     ctx.save();
-    ctx.strokeStyle = hexA(C.violet, 0.6 + 0.4 * pulse);
+    ctx.strokeStyle = hexA(C.hl, 0.6 + 0.4 * pulse);
     ctx.lineWidth = 0.035; ctx.setLineDash([0.1, 0.07]);
     ctx.lineDashOffset = -this.time * 0.3;
-    ctx.shadowColor = C.violet; ctx.shadowBlur = 20 * this.dpr * (this.size / 700);
+    ctx.shadowColor = C.hl; ctx.shadowBlur = 20 * this.dpr * (this.size / 700);
     roundRect(ctx, -H - 0.02, -H - 0.02, 2 * H + 0.04, 2 * H + 0.04, 0.06); ctx.stroke();
     ctx.restore();
   }
@@ -381,7 +371,7 @@ export class Renderer {
       const col = st.kind === 'free' ? C.green : st.kind === 'open' ? C.dim
         : st.kind === 'deadlock' || st.kind === 'conflict' ? C.red : C.amber;
       ctx.textAlign = align; ctx.textBaseline = 'middle';
-      ctx.font = `700 ${fs * 1.05}px "Space Grotesk", Inter, sans-serif`;
+      ctx.font = `700 ${fs * 1.05}px Overpass, "Segoe UI", sans-serif`;
       ctx.fillStyle = hexA(col, 0.95);
       const top = q < 2;
       const [l1, l2] = this._quadLabelText(st);
@@ -486,7 +476,7 @@ export class Renderer {
       ctx.translate(p.x, p.y);
       ctx.rotate(p.a);
       // halo for long waits / hold-and-wait / deadlock
-      const halo = inCycle ? C.red : (hl === 'holdwait' && s.state === 'holding') ? C.violet
+      const halo = inCycle ? C.red : (hl === 'holdwait' && s.state === 'holding') ? C.hl
         : waited > LONG_WAIT ? (waited > LONG_WAIT * 1.75 ? C.red : C.amber) : null;
       if (halo) {
         ctx.save();

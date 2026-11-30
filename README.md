@@ -1,7 +1,6 @@
 # Semaphore Junction
 
-**Live preview:** https://claude.ai/artifact/7jw8asJNrwrrrzjE7Wv2Wi
-(hosted on claude.ai and private to the account owner until shared from the page's **Share** menu. A public GitHub Pages deploy is one click away; see [Deploy](#deploy).)
+**Live site:** https://semaphore-junction.vercel.app (hosted on Vercel; every push to `main` redeploys it automatically)
 
 An interactive visual simulator for **OS Problem 12: traffic control at a four-way intersection using semaphores**.
 It ports the logic of [`traffic_semaphore.py`](traffic_semaphore.py) to JavaScript and animates it: quadrant semaphores

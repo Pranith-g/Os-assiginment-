@@ -135,9 +135,9 @@ runs end on exactly the headless numbers. Checks also pass for seeds 1, 42, 99 a
 
 ## Deploy
 
-- **Hosted preview (done):** https://claude.ai/artifact/7jw8asJNrwrrrzjE7Wv2Wi. It is a single-file build of the same app. It is private until you share it from its Share menu.
-- **GitHub Pages (not enabled yet):** I couldn't switch on Pages from the cloud session, so I added the workflow `.github/workflows/pages.yml`. To publish: Settings → Pages → Source: **GitHub Actions**, then Actions → "Deploy UI to GitHub Pages" → **Run workflow**. It runs `npm run verify`, builds `ui/` and deploys it. The workflow file has to be on the default branch to show up in the Actions tab, so merge `ui-build` first.
-- **Any static host** (Netlify drop, Vercel, Cloudflare Pages): upload `ui/dist/` after `npm run build`. The build uses relative paths, so it works in a sub-folder.
+- **Live site (Vercel):** https://semaphore-junction.vercel.app. The Vercel project builds the `ui/` folder (settings in `ui/vercel.json`: Vite, `npm run build`, output `dist`) and redeploys automatically on every push to `main`.
+- **GitHub Pages (optional):** the workflow `.github/workflows/pages.yml` is ready. To use it: Settings → Pages → Source: **GitHub Actions**, then Actions → "Deploy UI to GitHub Pages" → **Run workflow**.
+- **Any static host** (Netlify drop, Cloudflare Pages): upload `ui/dist/` after `npm run build`. The build uses relative paths, so it also works in a sub-folder.
 
 ## Repository layout
 
